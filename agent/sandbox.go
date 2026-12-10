@@ -13,9 +13,9 @@ import (
 	"strings"
 	"sync/atomic"
 
+	actool "github.com/Autumn-27/norma/tool"
 	"github.com/arbaz-wft/anvil/intercept"
 	"github.com/arbaz-wft/anvil/sandbox"
-	actool "github.com/Autumn-27/norma/tool"
 )
 
 // SandboxRunner is the minimal execution interface the agent package needs from
@@ -63,6 +63,10 @@ type SandboxRunInfo struct {
 	RefreshScope func(context.Context) ([]string, []string, error)
 	// NetworkAccessRules only checks declarations. Existing target gates still enforce block rules.
 	NetworkAccessRules NetworkAccessRuleReader
+	// RepoPath is an optional read-only reference mount of the source repository
+	// at the same absolute path inside the worker. The runner validates it
+	// against ANVIL_REPO_ROOTS; empty mounts nothing.
+	RepoPath string
 }
 
 type sandboxCtxKey struct{}
@@ -156,6 +160,7 @@ func ExecInSandbox(ctx context.Context, argv []string, workingDir string, timeou
 		Env:          sandbox.FilterPanelEnv(env),
 		ScopeDomains: info.ScopeDomains,
 		ScopeCIDRs:   info.ScopeCIDRs,
+		RepoPath:     info.RepoPath,
 	}
 	resp, err := ex.Runner.Exec(ctx, info.TaskID, req)
 	// A run deadline or task cancellation says nothing about runner health.

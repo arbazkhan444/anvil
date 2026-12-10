@@ -869,6 +869,10 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/tasks/{id}/credentials", perm.Authenticated, s.listTaskCredentials)
 	s.handle(mux, "POST /api/tasks/{id}/credentials", perm.Authenticated, s.addTaskCredential)
 	s.handle(mux, "DELETE /api/tasks/{id}/credentials/{cid}", perm.Authenticated, s.deleteTaskCredential)
+	// per-task checkout lifecycle (ANVIL-013): local clone at <data>/tasks/<id>
+	s.handle(mux, "POST /api/tasks/{id}/checkout", perm.Authenticated, s.createTaskCheckout)
+	s.handle(mux, "GET /api/tasks/{id}/checkout", perm.Authenticated, s.getTaskCheckout)
+	s.handle(mux, "DELETE /api/tasks/{id}/checkout", perm.Authenticated, s.deleteTaskCheckout)
 	s.handle(mux, "POST /api/tasks/{id}/archive", perm.Authenticated, s.queueTaskArchive)
 	s.handle(mux, "POST /api/tasks/archive/batch", perm.Authenticated, s.queueTaskArchivesBatch)
 	s.handle(mux, "POST /api/task-archives/{id}/restore", perm.Authenticated, s.queueTaskArchiveRestore)

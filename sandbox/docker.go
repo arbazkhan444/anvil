@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/arbaz-wft/anvil/repopath"
 )
 
 // DockerConfig configures the DockerBackend for artex-runner.
@@ -43,6 +45,9 @@ type DockerConfig struct {
 	// upstream, per-request DNS overhead can exceed the egress proxy's
 	// resolve budget; explicit servers keep it low.
 	TaskDNS []string
+	// RepoRoots is ANVIL_REPO_ROOTS: the absolute directories a read-only repo
+	// reference bind may come from. Empty refuses every repo bind.
+	RepoRoots []string
 }
 
 type taskContainers struct {
@@ -50,6 +55,7 @@ type taskContainers struct {
 	mcpEpoch  uint64                   // protected by mu; invalidates calls arriving before pause/delete
 	taskID    string
 	workerID  string
+	repoPath  string // validated read-only repo bind fixed at worker creation
 	proxyID   string
 	netName   string
 	scopeHash string
@@ -622,6 +628,17 @@ func (b *DockerBackend) resolveHostAuditRoot(ctx context.Context) string {
 	return b.cfg.HostAuditRoot
 }
 
+// workerBinds always mounts the task workspace; a validated repo reference is
+// mounted read-only at its own absolute path so a checkout's .git file can point
+// at the source when needed.
+func workerBinds(taskDir, repoPath string) []string {
+	binds := []string{taskDir + ":/workspace:rw"}
+	if repoPath != "" {
+		binds = append(binds, repoPath+":"+repoPath+":ro")
+	}
+	return binds
+}
+
 func (b *DockerBackend) hostTaskDir(ctx context.Context, taskID string) string {
 	return filepath.Join(b.resolveHostWorkspaceRoot(ctx), taskID)
 }
@@ -660,13 +677,13 @@ func (b *DockerBackend) workerImageFor(taskID, domain string) string {
 }
 
 func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDomains, scopeCIDRs []string) (*taskContainers, error) {
-	return b.ensureTaskDomain(ctx, taskID, scopeDomains, scopeCIDRs, "")
+	return b.ensureTaskDomain(ctx, taskID, scopeDomains, scopeCIDRs, "", "")
 }
 
 // ensureTaskDomain is ensureTask for a run that names its workload domain. The
 // domain is only consulted when a worker container is created, so a run reusing
 // an existing worker keeps that worker's image.
-func (b *DockerBackend) ensureTaskDomain(ctx context.Context, taskID string, scopeDomains, scopeCIDRs []string, domain string) (*taskContainers, error) {
+func (b *DockerBackend) ensureTaskDomain(ctx context.Context, taskID string, scopeDomains, scopeCIDRs []string, domain, repoPath string) (*taskContainers, error) {
 	b.mu.Lock()
 	tc := b.tasks[taskID]
 	if tc == nil {
@@ -674,15 +691,15 @@ func (b *DockerBackend) ensureTaskDomain(ctx context.Context, taskID string, sco
 		b.tasks[taskID] = tc
 	}
 	b.mu.Unlock()
-	return b.ensureTaskStateDomain(ctx, tc, scopeDomains, scopeCIDRs, nil, domain)
+	return b.ensureTaskStateDomain(ctx, tc, scopeDomains, scopeCIDRs, nil, domain, repoPath)
 }
 
 // MCP callers pin a lifecycle epoch so a pause/delete cannot revive task resources.
 func (b *DockerBackend) ensureTaskState(ctx context.Context, tc *taskContainers, scopeDomains, scopeCIDRs []string, epoch *uint64) (*taskContainers, error) {
-	return b.ensureTaskStateDomain(ctx, tc, scopeDomains, scopeCIDRs, epoch, "")
+	return b.ensureTaskStateDomain(ctx, tc, scopeDomains, scopeCIDRs, epoch, "", "")
 }
 
-func (b *DockerBackend) ensureTaskStateDomain(ctx context.Context, tc *taskContainers, scopeDomains, scopeCIDRs []string, epoch *uint64, domain string) (*taskContainers, error) {
+func (b *DockerBackend) ensureTaskStateDomain(ctx context.Context, tc *taskContainers, scopeDomains, scopeCIDRs []string, epoch *uint64, domain, repoPath string) (*taskContainers, error) {
 	tc.cleanupMu.Lock()
 	defer tc.cleanupMu.Unlock()
 	// Delete may have completed while this request waited for the lifecycle lock.
@@ -804,6 +821,20 @@ func (b *DockerBackend) ensureTaskStateDomain(ctx context.Context, tc *taskConta
 		return nil, err
 	}
 
+	// Optional read-only reference mount of the source repository. The runner
+	// validates the host path itself: a panel request never widens the allowlist.
+	validatedRepo := ""
+	if strings.TrimSpace(repoPath) != "" {
+		v, err := repopath.Validate(b.cfg.RepoRoots, repoPath)
+		if err != nil {
+			return nil, fmt.Errorf("%w: repo bind: %v", ErrBadRequest, err)
+		}
+		validatedRepo = v
+	}
+	if tc.workerID != "" && validatedRepo != "" && tc.repoPath != validatedRepo {
+		return nil, fmt.Errorf("%w: sandbox for task %s was created with a different repo bind", ErrBadRequest, tc.taskID)
+	}
+
 	// Create worker container strictly matching CONTRACT.md §4.
 	if tc.workerID == "" {
 		b.removeContainer(ctx, workerName)
@@ -853,7 +884,7 @@ func (b *DockerBackend) ensureTaskStateDomain(ctx context.Context, tc *taskConta
 					WorkerPycachePrefix + "/tmp":       fmt.Sprintf("rw,noexec,nosuid,size=64m,uid=%d,gid=%d,mode=0700", WorkerUID, WorkerGID),
 					WorkerPycachePrefix + "/home/exec": fmt.Sprintf("rw,noexec,nosuid,size=64m,uid=%d,gid=%d,mode=0700", WorkerUID, WorkerGID),
 				},
-				"Binds":       []string{b.hostTaskDir(ctx, taskID) + ":/workspace:rw"},
+				"Binds":       workerBinds(b.hostTaskDir(ctx, taskID), validatedRepo),
 				"NetworkMode": netName,
 			},
 		}
@@ -889,7 +920,7 @@ func (b *DockerBackend) ensureWorkerStarted(ctx context.Context, tc *taskContain
 // Exec runs req.Argv directly inside the task's worker container via /usr/local/bin/artex-exec-wrap
 // (zero shell interpolation, isolated process group, SIGTERM -> 5s -> SIGKILL on timeout).
 func (b *DockerBackend) Exec(ctx context.Context, taskID string, req ExecRequest) (ExecResponse, error) {
-	tc, err := b.ensureTaskDomain(ctx, taskID, req.ScopeDomains, req.ScopeCIDRs, req.Domain)
+	tc, err := b.ensureTaskDomain(ctx, taskID, req.ScopeDomains, req.ScopeCIDRs, req.Domain, req.RepoPath)
 	if err != nil {
 		return ExecResponse{}, err
 	}

@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/arbaz-wft/anvil/repopath"
 	"github.com/arbaz-wft/anvil/sandbox"
 )
 
@@ -70,6 +71,7 @@ func buildBackend() (sandbox.Backend, error) {
 			MCPProfiles:       profiles,
 			WorkerImage:       workerImage,
 			CodeWorkerImage:   codeWorkerImage,
+			RepoRoots:         repopath.RootsFromEnv(),
 			ProxyImage:        proxyImage,
 			WorkspaceRoot:     wsRoot,
 			HostWorkspaceRoot: envOr("ARTEX_HOST_WORKSPACE_ROOT", wsRoot),

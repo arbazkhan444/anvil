@@ -11,7 +11,7 @@ ANVIL is a self-hosted coding agent that behaves like a small senior engineering
 
 1. **Chat intake** interviews the user until the request is unambiguous and writes a **spec** (scope, acceptance criteria, files likely touched).
 2. An **autonomous task loop** plans the work, dispatches work items to **workers**, and writes every observation into a graph.
-3. Workers edit a real repository inside a **sandboxed workspace**, on a **git worktree/branch**, and run the repository's own **build, typecheck, lint and test commands**.
+3. Workers edit a real repository inside a **sandboxed workspace**, on a **dedicated git branch in a local clone**, and run the repository's own **build, typecheck, lint and test commands**.
 4. A **verification gate** decides whether the goal is met. It accepts only recorded, evidence-backed checks. A confident claim without a runnable check cannot close a goal.
 5. **Chat** reports back with the diff, the checks, and the evidence; the user approves or redirects.
 
@@ -26,7 +26,7 @@ The key finding from the code audit: ARTEX's loop is already domain-neutral. Its
 ### Goals (v1)
 
 - Chat intake that **blocks on ambiguity** and persists answers into a spec.
-- Autonomous execution on **one repository** with a git worktree and a dedicated branch.
+- Autonomous execution on **one repository** with a local clone and a dedicated branch.
 - Tool surface: read, write, edit, multi-edit, glob, grep, bash, plus code-aware tools (`repo_map`, `symbol_search`, `run_checks`, `record_verification`, `diff`).
 - **Verification as a first-class object**: build, typecheck, lint, unit/integration tests, e2e, visual, API, DB checks, each with evidence.
 - A **proof gate** that refuses to close a goal without green, evidence-backed checks for every acceptance criterion.
@@ -151,7 +151,7 @@ flowchart LR
 |---|---|---|
 | Panel (Go) | API, engine, chat, sandbox orchestration | Moderate: domain pack, verification, repo import |
 | Postgres 16 | Graph, tasks, specs, verifications, profiles | New tables + migrations |
-| Runner | Creates per-task worker containers | Add extra bind (repo worktree) |
+| Runner | Creates per-task worker containers | Optional validated read-only repo reference bind |
 | Worker image | Execution sandbox | New coding image |
 | Egress proxy | Network policy | Registry allowlist mode |
 | Next.js UI | Pages | New Repos/Specs/Checks/Diff; hide pentest pages |
@@ -168,7 +168,7 @@ sequenceDiagram
   participant S as Sandbox
   participant V as Checks
   participant G as Proof gate
-  P->>DB: add_intent(file_scope, acceptance, worktree)
+  P->>DB: add_intent(file_scope, acceptance, checkout)
   W->>DB: claim intent (fenced token)
   W->>S: Read/Grep/Edit on /workspace
   W->>S: run_checks(build|typecheck|lint|test)
@@ -212,18 +212,17 @@ CREATE TABLE repos (
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE TABLE repo_worktrees (
+CREATE TABLE task_checkouts (
   id         BIGSERIAL PRIMARY KEY,
   repo_id    BIGINT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
-  task_id    BIGINT NOT NULL,
-  path       TEXT NOT NULL,                 -- host worktree path
-  branch     TEXT NOT NULL,
+  task_id    TEXT NOT NULL UNIQUE,
+  path       TEXT NOT NULL,                 -- <data>/tasks/<task id>
+  branch     TEXT NOT NULL,                 -- anvil/<task id>
   base_sha   TEXT NOT NULL,
-  head_sha   TEXT,
-  status     TEXT NOT NULL DEFAULT 'active', -- active|merged|abandoned
+  head_sha   TEXT NOT NULL,
+  status     TEXT NOT NULL DEFAULT 'active', -- active|abandoned
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX ON repo_worktrees (task_id);
 
 CREATE TABLE code_entities (
   id          BIGSERIAL PRIMARY KEY,
@@ -275,7 +274,7 @@ CREATE INDEX ON verification_runs (task_id, criterion_id);
 CREATE TABLE change_sets (
   id          BIGSERIAL PRIMARY KEY,
   task_id     BIGINT NOT NULL,
-  worktree_id BIGINT REFERENCES repo_worktrees(id),
+  checkout_id BIGINT REFERENCES task_checkouts(id),
   base_sha    TEXT NOT NULL,
   head_sha    TEXT NOT NULL,
   diff_stat   JSONB NOT NULL DEFAULT '{}',   -- {files, insertions, deletions}
@@ -500,15 +499,17 @@ Prompts are seeded into `agent_prompts` and editable in the UI (`agent/promptcat
 
 Three options, in order of preference:
 
-1. **Bind an allowlisted host path** (v1): `ANVIL_REPO_ROOTS=/home/me/code`. The panel validates `repos.host_path` is under a root, resolves symlinks, and the runner binds a **git worktree** of it read-write.
+1. **Bind an allowlisted host path** (v1): `ANVIL_REPO_ROOTS=/home/me/code`. The panel validates `repos.host_path` is under a root and resolves symlinks; the source is mounted read-only, and the panel creates a **local clone** for each task (see §11.4). The runner may also mount the source read-only at its own absolute path when a task asks for it (`ExecRequest.repo_path`), validated by the same shared rule.
 2. **Clone** into `<data>/repos/<repo>`: `POST /api/repos {url}`. Requires egress to the git host; runs in a one-shot job.
 3. **Upload** an archive: last resort, size-capped.
 
-v1 ships option 1 + 2. The worktree is created per task: `git worktree add <data>/worktrees/<task> -b anvil/<task-id> <base>`, then bound to `/workspace`. The main checkout is never written.
+v1 ships option 1 + 2. Each task gets a **local clone** at `<data>/tasks/<task-id>`: `git clone --local <repo> <target>` then `git checkout -b anvil/<task-id>`. The clone is the task workspace the runner already binds to `/workspace`.
+
+**Why a clone, not a worktree:** a git worktree stores its index and refs in the source repo's `.git/worktrees/<name>`, so committing requires write access to the user's main checkout. A local clone keeps every write inside the task workspace, costs little (hardlinked object store), and can be deleted or diffed without touching the source. The source repo is mounted read-only.
 
 ### 11.2 Sandbox changes
 
-Today the runner binds exactly `<hostWorkspaceRoot>/<taskID>:/workspace` (`sandbox/docker.go:828`). Add an optional `ExtraBinds` in `ExecRequest`/`RunSpec`, validated against an allowlist, and a `repo_worktree` bind. Keep:
+The runner always binds `<hostWorkspaceRoot>/<taskID>:/workspace`. `ExecRequest.repo_path` adds one optional read-only bind at the source repo's own absolute path, validated by `repopath.Validate` against `ANVIL_REPO_ROOTS` before the container is created. Keep:
 
 - read-only rootfs, `cap_drop ALL`, `no-new-privileges`;
 - uid 10001;
@@ -523,9 +524,9 @@ New `Dockerfile.code` from `debian:bookworm-slim`, adding: node 22, pnpm, go 1.2
 
 - Branch per task: `anvil/<task-id>`.
 - Commits: small, one per intent, message from the intent summary.
-- No push, no force, no tag, no branch deletion outside the task worktree.
+- No push, no force, no tag, no branch deletion outside the task checkout.
 - Patch export: `POST /api/tasks/{id}/change-set/patch` produces a `git diff` and a patch file; merge is done by the user.
-- Pre-flight: refuse if the base branch is dirty or the worktree cannot be created.
+- Pre-flight: refuse if the workspace is non-empty or the clone cannot be created.
 
 ### 11.5 Egress
 
@@ -646,7 +647,7 @@ Approval gates (human):
 ## 17. Operations
 
 - Compose stack: postgres, panel, runner, egress-proxy. Coding image pulled/built once.
-- Backups: Postgres + `data/` (worktrees can be recreated, but keep for audit) + `keys/`.
+- Backups: Postgres + `data/` (checkouts can be recreated, but keep for audit) + `keys/`.
 - Migrations: additive; `0030`–`0032` in phase P1.
 - Observability: existing Logs page; add runner health, check durations, token/cost per task.
 - Budgets: keep `ARTEX_TASK_BUDGET_*`; code defaults: 400k tokens/task, 40 turns/intent, wall clock 60 min.
@@ -659,7 +660,7 @@ Approval gates (human):
 | Phase | Outcome | Duration (est.) |
 |---|---|---|
 | **P0** | Fork hygiene: rename, CI, module path decision, slice-1 merged | 1–2 days |
-| **P1** | Code sandbox: conversation sandbox (done), coding image, repo import, worktree bind | 3–5 days |
+| **P1** | Code sandbox: conversation sandbox (done), coding image, repo CRUD, validated repo bind, per-task clone | 3–5 days |
 | **P2** | Code agent pack: prompts, tool sets, bindings, chat path | 3–4 days |
 | **P3** | Verification: runs, evidence, `run_checks`, `record_verification`, proof policy | 4–6 days |
 | **P4** | Task loop: domain field, code planner/worker, anchors generalization, prefetch | 4–6 days |
@@ -704,24 +705,24 @@ Scope: `Dockerfile.code` with node 22, pnpm, go, python, gcc/make, ripgrep, chro
 Acceptance: a worker container runs `node -v`, `go version`, `pnpm -v`, `pytest --version`; image ≤ 2.5 GB.
 
 **ANV-011 — Extra binds in the runner (M)**
-Scope: `ExecRequest.ExtraBinds` validated against `ANVIL_REPO_ROOTS`; mount the worktree at `/workspace`; unit tests for path escape.
-Acceptance: a code task sees the repo; `../` and symlink escapes are rejected.
+Scope: `ExecRequest.repo_path` validated against `ANVIL_REPO_ROOTS`; mount the source repo read-only at its own path; unit tests for path escape.
+Acceptance: a sandboxed run sees the source repo; `../`, symlink and `:` escapes are rejected.
 
 **ANV-012 — Repo CRUD + path validation (M)**
 Scope: `repos` table, `/api/repos`, canonical path check, duplicate detection.
 Acceptance: invalid paths rejected with 400; valid path listed; no write outside root.
 
-**ANV-013 — Worktree lifecycle (M)**
-Scope: create/remove `git worktree` + branch per task; record `repo_worktrees`; refuse dirty base.
-Acceptance: two tasks get isolated worktrees; deleting a task removes the worktree but keeps the branch.
+**ANV-013 — Checkout lifecycle (M)**
+Scope: create/remove a local clone + branch per task; record `task_checkouts`; refuse a non-empty workspace.
+Acceptance: two tasks get isolated clones on `anvil/<task-id>`; deleting a task removes the clone and marks the row abandoned; the source repo is untouched.
 
 **ANV-014 — Repo clone job (M)**
 Scope: `POST /api/repos/{id}/clone`, one-shot sandbox job, progress events, egress allowlist for the git host.
 Acceptance: public repo clones; failure recorded with the exact error.
 
 **ANV-015 — Workspace file browser for code tasks (S)**
-Scope: reuse the Workspace page against the worktree; show changed files first.
-Acceptance: browse/edit a file in the worktree; edits persist to the branch.
+Scope: reuse the Workspace page against the task checkout; show changed files first.
+Acceptance: browse/edit a file in the clone; edits persist to the branch.
 
 ### P2 — Code agent pack
 
@@ -891,7 +892,7 @@ Every ticket ships with its tests; no ticket is done on manual evidence alone.
 3. Does ANVIL keep pentest mode at all, or remove after P6?
 4. Reviewer model: same model or a stronger one?
 5. v1 check kinds: build/typecheck/lint/unit only, or include e2e/visual?
-6. Where do worktrees live: `data/worktrees` or next to the repo?
+6. Checkout location: `data/tasks/<task id>` (chosen; it is the runner workspace) or a separate `data/checkouts` root?
 
 ---
 

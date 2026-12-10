@@ -6,127 +6,27 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/arbaz-wft/anvil/db"
+	"github.com/arbaz-wft/anvil/repopath"
 )
 
-// Repos bound from an allowlisted host path (ANVIL-012). A path is accepted
-// only when it is an absolute, symlink-free directory strictly below one of
-// ANVIL_REPO_ROOTS and holds a .git entry; the canonical path is what gets
-// stored and later bound into the sandbox.
+// Repos bound from an allowlisted host path. The validation rule lives in
+// repopath so the panel and the runner cannot drift.
 
-const (
-	envRepoRoots     = "ANVIL_REPO_ROOTS"
-	maxRepoNameRunes = 128
-)
+const maxRepoNameRunes = 128
 
-// RepoRootsFromEnv reads ANVIL_REPO_ROOTS: comma-separated absolute directories.
-// Entries that are blank or not absolute are dropped (with a log line), so a
-// typo can only narrow what is allowed, never widen it. No roots means every
-// repo path is refused.
-func RepoRootsFromEnv() []string {
-	raw := strings.TrimSpace(os.Getenv(envRepoRoots))
-	if raw == "" {
-		return nil
-	}
-	var roots []string
-	for _, part := range strings.Split(raw, ",") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		if !filepath.IsAbs(part) {
-			log.Printf("[repos] ignoring %s entry %q: not an absolute path", envRepoRoots, part)
-			continue
-		}
-		roots = append(roots, filepath.Clean(part))
-	}
-	return roots
-}
+// RepoRootsFromEnv reads ANVIL_REPO_ROOTS; see repopath.RootsFromEnv.
+func RepoRootsFromEnv() []string { return repopath.RootsFromEnv() }
 
-// ValidateRepoPath checks path against the allowlisted roots and returns its
-// canonical form: cleaned, with every symlink resolved. It rejects a relative
-// path, any path with a ".." element, a path outside every root (including one
-// that reaches outside through a symlink), a non-directory, and a directory
-// without a .git entry. A root that cannot be resolved is ignored, so an
-// unreadable root never widens the allowlist.
+// ValidateRepoPath checks path against the allowlisted roots; see repopath.Validate.
 func ValidateRepoPath(roots []string, path string) (string, error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return "", errors.New("repo path is required")
-	}
-	if !filepath.IsAbs(path) {
-		return "", fmt.Errorf("repo path %q must be an absolute path", path)
-	}
-	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
-		if part == ".." {
-			return "", fmt.Errorf("repo path %q must not contain '..'", path)
-		}
-	}
-
-	// Resolve the roots first: with none usable, every path is refused.
-	usable := make([]string, 0, len(roots))
-	for _, root := range roots {
-		root = strings.TrimSpace(root)
-		if root == "" || !filepath.IsAbs(root) {
-			continue
-		}
-		resolved, err := filepath.EvalSymlinks(filepath.Clean(root))
-		if err != nil {
-			log.Printf("[repos] ignoring %s entry %q: %v", envRepoRoots, root, err)
-			continue
-		}
-		info, err := os.Stat(resolved)
-		if err != nil || !info.IsDir() {
-			continue
-		}
-		usable = append(usable, resolved)
-	}
-	if len(usable) == 0 {
-		return "", fmt.Errorf("no usable repository roots are configured; set %s to an absolute directory", envRepoRoots)
-	}
-
-	cleaned := filepath.Clean(path)
-	resolved, err := filepath.EvalSymlinks(cleaned)
-	if err != nil {
-		return "", fmt.Errorf("repo path %q does not exist or cannot be resolved: %v", path, err)
-	}
-	info, err := os.Stat(resolved)
-	if err != nil {
-		return "", fmt.Errorf("repo path %q cannot be read: %v", path, err)
-	}
-	if !info.IsDir() {
-		return "", fmt.Errorf("repo path %q is not a directory", path)
-	}
-
-	inside := false
-	for _, root := range usable {
-		prefix := root
-		if !strings.HasSuffix(prefix, string(os.PathSeparator)) {
-			prefix += string(os.PathSeparator)
-		}
-		if strings.HasPrefix(resolved, prefix) {
-			inside = true
-			break
-		}
-	}
-	if !inside {
-		return "", fmt.Errorf("repo path %q is outside the allowed repository roots", path)
-	}
-
-	// A worktree keeps a .git file instead of a directory; both are accepted.
-	if _, err := os.Stat(filepath.Join(resolved, ".git")); err != nil {
-		return "", fmt.Errorf("repo path %q is not a git repository (no .git found)", path)
-	}
-	return resolved, nil
+	return repopath.Validate(roots, path)
 }
 
 // repoByRef looks a repo up by numeric id or, otherwise, by name.

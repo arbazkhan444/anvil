@@ -90,6 +90,10 @@ type ExecRequest struct {
 	// coding worker image; empty or any other value keeps the default worker
 	// image, so older callers and unknown domains stay on the current image.
 	Domain       string            `json:"domain,omitempty"`
+	// RepoPath optionally mounts a read-only reference copy of the source repo at
+	// the same absolute path inside the worker. The runner validates it against
+	// ANVIL_REPO_ROOTS before creating the container; the mount point never moves.
+	RepoPath     string            `json:"repo_path,omitempty"`
 	Workdir      string            `json:"workdir,omitempty"`
 	TimeoutMS    int               `json:"timeout_ms,omitempty"`
 	Env          map[string]string `json:"env,omitempty"`

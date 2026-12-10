@@ -92,6 +92,8 @@ services:
       # sandbox images are published beside the panel image.
       ARTEX_SANDBOX: ${ARTEX_SANDBOX:-required}
       ARTEX_RUNNER_URL: ${ARTEX_RUNNER_URL:-http://artex-runner:8789}
+      ANVIL_PRODUCT_MODE: ${ANVIL_PRODUCT_MODE:-code}
+      ANVIL_REPO_ROOTS: ${ANVIL_REPO_ROOTS:-}
       ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?Please set ARTEX_RUNNER_TOKEN in .env}
     ports:
       - "${ARTEX_BIND_ADDR:-127.0.0.1}:8787:8787"
@@ -118,6 +120,7 @@ services:
       ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?Please set ARTEX_RUNNER_TOKEN in .env}
       ARTEX_WORKER_IMAGE: ${ARTEX_WORKER_IMAGE:-ghcr.io/baarai/artex-worker:${ARTEX_IMAGE_TAG:-0.7.1}}
       ARTEX_CODE_WORKER_IMAGE: ${ARTEX_CODE_WORKER_IMAGE:-ghcr.io/baarai/anvil-worker-code:${ARTEX_IMAGE_TAG:-0.7.1}}
+      ANVIL_REPO_ROOTS: ${ANVIL_REPO_ROOTS:-}
       ARTEX_EGRESS_PROXY_IMAGE: ${ARTEX_EGRESS_PROXY_IMAGE:-ghcr.io/baarai/artex-egress-proxy:${ARTEX_IMAGE_TAG:-0.7.1}}
       ARTEX_WORKSPACE_ROOT: /app/data/tasks
       ARTEX_HOST_WORKSPACE_ROOT: ${ARTEX_HOST_WORKSPACE_ROOT:-./data/tasks}

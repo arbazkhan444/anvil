@@ -17,11 +17,11 @@ Source of truth for tickets: [DESIGN.md](DESIGN.md) §19. Update this file as wo
 | Ticket | Status | Notes |
 |---|---|---|
 | ANV-010 Coding worker image | Done | `Dockerfile.code`; verified node 22.24, pnpm 12.28, Go 1.26.12, Python 3.11, gcc 12, Chromium 156 inside a real sandbox conversation; runner image selection by `code-` prefix |
-| ANV-011 Extra binds in the runner | Not started | Worktree bind + `ANVIL_REPO_ROOTS` validation in the runner |
+| ANV-011 Extra binds in the runner | Done | `ExecRequest.repo_path`, shared `repopath.Validate`, read-only same-path mount, unit tests |
 | ANV-012 Repo CRUD + validation | Done (API only, no UI page yet) | `db/migrations/0030_repos.sql`, `/api/repos`, `ValidateRepoPath`; create 201, outside-root 400 verified |
-| ANV-013 Worktree lifecycle | Not started | Depends on ANV-011 |
+| ANV-013 Checkout lifecycle | Done | Local clone at `tasks/<id>`, branch `anvil/<id>`, `task_checkouts` row; POST 201, duplicate 409, DELETE removes the clone and marks abandoned; clone owned by the executor |
 | ANV-014 Repo clone job | Not started | Depends on egress allowlist |
-| ANV-015 Workspace browser for code tasks | Not started | Reuse the Workspace page against the worktree |
+| ANV-015 Workspace browser for code tasks | Not started | Reuse the Workspace page against the checkout |
 
 ## Follow-ups found during the work
 
@@ -29,6 +29,8 @@ Source of truth for tickets: [DESIGN.md](DESIGN.md) §19. Update this file as wo
 - ANV-024 defect: conversation sandbox cleanup can fail with `network ... has active endpoints` and leak the worker. Reproduced on the dev stack with the official runner.
 - `docker-compose.ghcr.yml` points the code image at `ghcr.io/baarai/anvil-worker-code`, which is not published yet.
 - The Kubernetes backend ignores `ARTEX_CODE_WORKER_IMAGE` (Docker only for now).
+- `ANVIL_REPO_ROOTS` must be mounted read-only into BOTH the panel and the runner at the same paths; the runner revalidates repo binds against it.
+- Git clone uses a one-command `GIT_CONFIG_GLOBAL` with `safe.directory=*` and `--no-hardlinks` (source is owned by the operator and lives on another mount).
 
 ## How to rebuild locally
 

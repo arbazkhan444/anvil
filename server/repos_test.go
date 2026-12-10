@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/arbaz-wft/anvil/repopath"
 )
 
 // resolve returns the canonical path test expectations compare against.
@@ -116,20 +118,20 @@ func TestRepoRootsFromEnv(t *testing.T) {
 	rootA := t.TempDir()
 	rootB := t.TempDir()
 
-	t.Setenv(envRepoRoots, "")
+	t.Setenv(repopath.EnvRepoRoots, "")
 	if got := RepoRootsFromEnv(); got != nil {
-		t.Fatalf("unset %s = %v, want nil", envRepoRoots, got)
+		t.Fatalf("unset %s = %v, want nil", repopath.EnvRepoRoots, got)
 	}
 
-	t.Setenv(envRepoRoots, "  "+rootA+" , "+rootB+" ,,")
+	t.Setenv(repopath.EnvRepoRoots, "  "+rootA+" , "+rootB+" ,,")
 	got := RepoRootsFromEnv()
 	if len(got) != 2 || got[0] != rootA || got[1] != rootB {
-		t.Fatalf("%s = %v, want [%s %s]", envRepoRoots, got, rootA, rootB)
+		t.Fatalf("%s = %v, want [%s %s]", repopath.EnvRepoRoots, got, rootA, rootB)
 	}
 
-	t.Setenv(envRepoRoots, rootA+",relative/path")
+	t.Setenv(repopath.EnvRepoRoots, rootA+",relative/path")
 	got = RepoRootsFromEnv()
 	if len(got) != 1 || got[0] != rootA {
-		t.Fatalf("%s with a relative entry = %v, want only %s", envRepoRoots, got, rootA)
+		t.Fatalf("%s with a relative entry = %v, want only %s", repopath.EnvRepoRoots, got, rootA)
 	}
 }
