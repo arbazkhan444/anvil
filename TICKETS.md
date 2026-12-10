@@ -1,0 +1,42 @@
+# ANVIL ticket status
+
+Source of truth for tickets: [DESIGN.md](DESIGN.md) §19. Update this file as work lands.
+
+## P0 — Fork hygiene: done
+
+| Ticket | Status | Evidence |
+|---|---|---|
+| ANV-001 Rename the fork | Done (account display is still `ARTEX`; follow-up ANV-006) | Module `github.com/arbaz-wft/anvil`, binary `anvil`, UI/README branded, title "ANVIL — Autonomous Engineering Console" |
+| ANV-002 Go module rename | Done | `go mod edit -module github.com/arbaz-wft/anvil`, imports updated, build green |
+| ANV-003 CI | Done | `.github/workflows/anvil-ci.yml` (build, vet, targeted tests) |
+| ANV-004 Slice 1 + test | Done | `agent/chat_code_workspace_test.go` (2 tests, 11 subtests) |
+| ANV-005 Product mode | Done | `ANVIL_PRODUCT_MODE`, public `GET /api/product`, nav + chat filters; verified in the browser |
+
+## P1 — Sandbox and repo
+
+| Ticket | Status | Notes |
+|---|---|---|
+| ANV-010 Coding worker image | Done | `Dockerfile.code`; verified node 22.24, pnpm 12.28, Go 1.26.12, Python 3.11, gcc 12, Chromium 156 inside a real sandbox conversation; runner image selection by `code-` prefix |
+| ANV-011 Extra binds in the runner | Not started | Worktree bind + `ANVIL_REPO_ROOTS` validation in the runner |
+| ANV-012 Repo CRUD + validation | Done (API only, no UI page yet) | `db/migrations/0030_repos.sql`, `/api/repos`, `ValidateRepoPath`; create 201, outside-root 400 verified |
+| ANV-013 Worktree lifecycle | Not started | Depends on ANV-011 |
+| ANV-014 Repo clone job | Not started | Depends on egress allowlist |
+| ANV-015 Workspace browser for code tasks | Not started | Reuse the Workspace page against the worktree |
+
+## Follow-ups found during the work
+
+- ANV-006: the login account is still `ARTEX` (server constant and the user chip). Rename the account to `ANVIL` and update tests, or map the display name only.
+- ANV-024 defect: conversation sandbox cleanup can fail with `network ... has active endpoints` and leak the worker. Reproduced on the dev stack with the official runner.
+- `docker-compose.ghcr.yml` points the code image at `ghcr.io/baarai/anvil-worker-code`, which is not published yet.
+- The Kubernetes backend ignores `ARTEX_CODE_WORKER_IMAGE` (Docker only for now).
+
+## How to rebuild locally
+
+```bash
+export PATH="$HOME/.local/go/bin:$PATH" GOTOOLCHAIN=local
+(cd web && npm ci --ignore-scripts && npm run build:static)
+rsync -a --delete web/out/ server/webui/dist/
+go build -tags embedui -o /tmp/anvil ./cmd/anvil
+docker build -f Dockerfile.code -t anvil-worker-code:local .
+docker build -f Dockerfile.runner -t anvil-runner:dev .
+```
