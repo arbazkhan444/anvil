@@ -12,6 +12,16 @@ Source of truth for tickets: [DESIGN.md](DESIGN.md) §19. Update this file as wo
 | ANV-004 Slice 1 + test | Done | `agent/chat_code_workspace_test.go` (2 tests, 11 subtests) |
 | ANV-005 Product mode | Done | `ANVIL_PRODUCT_MODE`, public `GET /api/product`, nav + chat filters; verified in the browser |
 
+## P2 — Code agent pack
+
+| Ticket | Status | Notes |
+|---|---|---|
+| ANV-020 Code agents seeded | Done | `code_intake`, `code_planner`, `code_worker`, `code_reviewer`, `code_reporter`; verified in `/api/agents` with roles/limits |
+| ANV-021 Prompt pack | Done | Five role prompts seeded; seed tests pin all six keys |
+| ANV-022 Tool bindings | Done (chat half) | Intake/reviewer/reporter get Read/LS/Glob/Grep only; live check: intake used LS, never Bash. Loop tool sets land with ANV-041 |
+| ANV-023 Repo-aware prefetch | Deferred to P4/P6 | Needs `tasks.domain` (ANV-040) and the repo index (ANV-060); no specs/checks tables yet |
+| ANV-024 Chat code path hardening | Done | Network removal retries on active endpoints; delete cleans the conversation sandbox; verified normal turn and delete-while-running leave no worker/network |
+
 ## P1 — Sandbox and repo
 
 | Ticket | Status | Notes |

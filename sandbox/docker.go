@@ -390,6 +390,38 @@ func (b *DockerBackend) removeNetwork(ctx context.Context, name string) error {
 	return nil
 }
 
+// networkRemoveAttempts bounds the wait for Docker to release a network's
+// endpoints after the container holding them was deleted. Docker keeps
+// reporting "has active endpoints" until the daemon observes the detach, which
+// can lag behind the successful container delete response.
+const (
+	networkRemoveAttempts = 10
+	networkRemoveInterval = 100 * time.Millisecond
+)
+
+// removeNetworkWithRetry retries only while Docker still reports active
+// endpoints. Every other failure is returned immediately: a missing permission
+// or an unknown network is not fixed by waiting.
+func removeNetworkWithRetry(ctx context.Context, remove func(context.Context, string) error, name string) error {
+	var lastErr error
+	for attempt := range networkRemoveAttempts {
+		if attempt > 0 {
+			timer := time.NewTimer(networkRemoveInterval)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return lastErr
+			case <-timer.C:
+			}
+		}
+		lastErr = remove(ctx, name)
+		if lastErr == nil || !strings.Contains(lastErr.Error(), "active endpoints") {
+			return lastErr
+		}
+	}
+	return lastErr
+}
+
 // removeContainer force-deletes one container. As with removeNetwork, 404 means
 // the container is proven absent, and every other failure is reported.
 func (b *DockerBackend) removeContainer(ctx context.Context, idOrName string) error {
@@ -1214,7 +1246,7 @@ func (b *DockerBackend) Delete(ctx context.Context, taskID string) error {
 	} else {
 		tc.proxyID = ""
 	}
-	if err := b.removeNetwork(cctx, tc.netName); err != nil {
+	if err := removeNetworkWithRetry(cctx, b.removeNetwork, tc.netName); err != nil {
 		errs = append(errs, err)
 	} else {
 		tc.netName = ""

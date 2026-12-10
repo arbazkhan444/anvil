@@ -226,7 +226,29 @@ func (s *Server) pgDeleteConversation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.removeConversationSpill(c.ID)
+	s.cleanupConversationSandbox(c.ID)
 	writeJSON(w, 200, map[string]any{"deleted": c.ID})
+}
+
+// conversationSandboxID is the runner identity a coding conversation owns
+// ("code-<id>"), shared by the turn sandbox and the delete hooks.
+func conversationSandboxID(id int64) string {
+	return agent.CodeSandboxPrefix + strconv.FormatInt(id, 10)
+}
+
+// cleanupConversationSandbox removes the runner sandbox a deleted conversation
+// may have left behind. A turn deletes its own sandbox, but a crash, a
+// cancelled turn, or a delete during a run can leave the worker, proxy, and
+// task network alive with no conversation left to reference them.
+func (s *Server) cleanupConversationSandbox(id int64) {
+	if s.sandboxMode != sandbox.ModeRequired || s.sandboxClient == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := s.sandboxClient.Delete(ctx, conversationSandboxID(id)); err != nil && !errors.Is(err, sandbox.ErrNotFound) {
+		log.Printf("[code] sandbox cleanup %d: %v", id, err)
+	}
 }
 
 // removeConversationSpill removes the command-output spill directory of a deleted
@@ -300,6 +322,7 @@ func (s *Server) pgDeleteConversationsBatch(w http.ResponseWriter, r *http.Reque
 	for _, id := range deleted {
 		deletedSet[id] = struct{}{}
 		s.removeConversationSpill(id)
+		s.cleanupConversationSandbox(id)
 	}
 	items := make([]conversationDeleteItem, 0, len(ids))
 	for _, id := range ids {
@@ -544,7 +567,7 @@ func (s *Server) codeSandboxContext(ctx context.Context, convID int64) (context.
 	if err := s.checkSandboxReady(ctx); err != nil {
 		return ctx, cleanup, err
 	}
-	taskID := agent.CodeSandboxPrefix + strconv.FormatInt(convID, 10)
+	taskID := conversationSandboxID(convID)
 	info := agent.SandboxRunInfo{
 		TaskID:  taskID,
 		TaskDir: filepath.Join(s.m.dir, "tasks", taskID),

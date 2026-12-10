@@ -108,14 +108,46 @@ func chatSystem(agentKey, dataDir, workDir string) string {
 	return body + chatWorkDirSpec(workDir) + noiseProfileBlock()
 }
 
+// readOnlyChatToolNames is the subset of defaultTools a read-only chat agent
+// keeps: the inspection file tools, never the mutating ones or Bash. Intake,
+// reviewer and reporter read the task workspace but must not change it.
+var readOnlyChatToolNames = map[string]bool{
+	"Read": true,
+	"LS":   true,
+	"Glob": true,
+	"Grep": true,
+}
+
+// readOnlyChatAgent reports whether a chat agent key is limited to inspection
+// tools instead of the full execution set.
+func readOnlyChatAgent(agentKey string) bool {
+	switch agentKey {
+	case CodeIntakeKey, CodeReviewerKey, CodeReporterKey:
+		return true
+	}
+	return false
+}
+
 // chatBaseTools returns the built-in base tool set for a chat agent before
 // AugmentTools runs. Orchestration agents (auto) get no SDK DefaultTools so they
 // dispatch via platform/task tools instead of executing commands themselves.
+// Read-only code roles (intake/reviewer/reporter) get only the inspection file
+// tools. Every other agent gets the full confined set.
 func chatBaseTools(agentKey, workDir string) []actool.CoreTool {
 	if isOrchestrationChatAgent(agentKey) {
 		return nil
 	}
-	return defaultTools(workDir) // file tools confined to sessionWorkDir (filetools.go)
+	all := defaultTools(workDir) // file tools confined to sessionWorkDir (filetools.go)
+	if !readOnlyChatAgent(agentKey) {
+		return all
+	}
+	out := make([]actool.CoreTool, 0, len(readOnlyChatToolNames))
+	for _, t := range all {
+		if readOnlyChatToolNames[t.Name()] {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // assembleChatTools builds the final tool list for a chat agent run.
@@ -140,6 +172,16 @@ const maxChatSessionID = 64
 // per-conversation runner sandbox whose workspace is tasks/<CodeSandboxPrefix><id>,
 // so Read/Write/Edit and Bash see the same files.
 const CodeAgentKey = "code"
+
+// Code agent pack keys. Intake, reviewer and reporter are read-only (see
+// readOnlyChatAgent); planner and worker execute inside the task workspace.
+const (
+	CodeIntakeKey   = "code_intake"
+	CodePlannerKey  = "code_planner"
+	CodeWorkerKey   = "code_worker"
+	CodeReviewerKey = "code_reviewer"
+	CodeReporterKey = "code_reporter"
+)
 
 // CodeSandboxPrefix prefixes that sandbox run id ("code-<conversation id>").
 const CodeSandboxPrefix = "code-"
