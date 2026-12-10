@@ -21,7 +21,7 @@ Source of truth for tickets: [DESIGN.md](DESIGN.md) §19. Update this file as wo
 | ANV-012 Repo CRUD + validation | Done (API only, no UI page yet) | `db/migrations/0030_repos.sql`, `/api/repos`, `ValidateRepoPath`; create 201, outside-root 400 verified |
 | ANV-013 Checkout lifecycle | Done | Local clone at `tasks/<id>`, branch `anvil/<id>`, `task_checkouts` row; POST 201, duplicate 409, DELETE removes the clone and marks abandoned; clone owned by the executor |
 | ANV-014 Repo clone job | Done | https-only URL policy with exact host allowlist, in-memory job registry, 15 min timeout, partial cleanup, repo row; routes `/api/repos/clone` + `/api/repos/clone/{job}` |
-| ANV-015 Workspace browser for code tasks | Done | `task_id` root on all workspace calls, `changed` list, executor-owned writes, commit endpoint (`POST /api/tasks/{id}/checkout/commit`), Workspace page banner + changed section + commit dialog. E2E: write → `changed ??` → commit → new head → clean tree |
+| ANV-015 Workspace browser for code tasks | Done | `task_id` root on all workspace calls, `changed` list, executor-owned writes, commit endpoint (`POST /api/tasks/{id}/checkout/commit`), Workspace page banner + changed section + commit dialog. E2E: write → `changed ??` → commit → new head → clean tree; UI commit toast `Committed 22f14e2`, changed count 0 |
 
 ## Follow-ups found during the work
 
