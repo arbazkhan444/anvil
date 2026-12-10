@@ -733,13 +733,13 @@ func isLoopbackHost(host string) bool {
 }
 
 // requireAuth wraps h with JWT validation.
-// /api/auth/*, /api/health and /api/ready are exempt. The session is only ever
+// /api/auth/*, /api/health, /api/ready and /api/product are exempt. The session is only ever
 // the bearer token (extractToken), so a foreign page cannot act with the
 // operator's session through a cookie the browser attaches on its own.
 func (s *Server) requireAuth(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if strings.HasPrefix(p, "/api/auth/") || p == "/api/health" || p == "/api/ready" {
+		if strings.HasPrefix(p, "/api/auth/") || p == "/api/health" || p == "/api/ready" || p == "/api/product" {
 			h.ServeHTTP(w, r)
 			return
 		}

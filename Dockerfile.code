@@ -6,6 +6,18 @@
 # tasks. It carries the same containment contract as Dockerfile.worker: uid/gid
 # 10001, read-only rootfs at run time, cap_drop ALL, no-new-privileges, no docker
 # socket, no setuid binaries, and /workspace as the only task rw mount.
+# The runner starts and execs every task through artex-exec-wrap, so this binary
+# must exist in the image (same contract as Dockerfile.worker). Built on the
+# build platform and copied in; it is not installed from a package.
+FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52 AS wrap-build
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY cmd/artex-exec-wrap/ ./cmd/artex-exec-wrap/
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" \
+      -o /out/artex-exec-wrap ./cmd/artex-exec-wrap
+
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
 # Toolchain pins. Node and Go come from the official upstream tarballs and both
@@ -31,6 +43,9 @@ RUN set -eux; \
     useradd -u 10001 -g 10001 -d /home/exec -m -s /bin/bash exec; \
     mkdir -p /workspace /home/exec; \
     chown -R 10001:10001 /workspace /home/exec
+
+COPY --from=wrap-build /out/artex-exec-wrap /usr/local/bin/artex-exec-wrap
+RUN chmod 0755 /usr/local/bin/artex-exec-wrap
 
 # Node 22 LTS plus pnpm through corepack. The prepared corepack cache lives in
 # the image (not in $HOME) so uid 10001 can run pnpm on the read-only rootfs.
@@ -66,6 +81,8 @@ RUN set -eux; \
     echo "${go_sha}  /tmp/go.tar.gz" | sha256sum -c -; \
     tar -C /usr/local -xzf /tmp/go.tar.gz; \
     rm -f /tmp/go.tar.gz; \
+    ln -sf /usr/local/go/bin/go /usr/local/bin/go; \
+    ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt; \
     /usr/local/go/bin/go version
 ENV PATH=/usr/local/go/bin:$PATH
 
