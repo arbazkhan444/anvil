@@ -22,6 +22,17 @@ Source of truth for tickets: [DESIGN.md](DESIGN.md) §19. Update this file as wo
 | ANV-023 Repo-aware prefetch | Deferred to P4/P6 | Needs `tasks.domain` (ANV-040) and the repo index (ANV-060); no specs/checks tables yet |
 | ANV-024 Chat code path hardening | Done | Network removal retries on active endpoints; delete cleans the conversation sandbox; verified normal turn and delete-while-running leave no worker/network |
 
+## P3 — Verification
+
+| Ticket | Status | Notes |
+|---|---|---|
+| ANV-030 Evidence store | Done | Content-addressed verification evidence (8 MiB cap), GC refs wired into `Collect`; PG tests |
+| ANV-031 `run_checks` | Done (tool) | Repo commands only, sandbox exec, JUnit parse, evidence + run row; registration lands with ANV-041 |
+| ANV-032 `record_verification` | Done (tool) | Links task-local runs to an approved spec criterion; registration lands with ANV-041 |
+| ANV-033 Verification API + UI | Done | `/spec`, `/domain`, `/verifications`, evidence download; Checks tab with spec, criteria, domain, runs, empty state (UI verified) |
+| ANV-034 Proof policy seam | Done | Domain branch in `prove_goal`; pentest rules untouched; shared `closeGoal` |
+| ANV-035 Code proof policy | Done (policy) | Pure evaluator + PG tests; reviewer flag supported, fed in ANV-045; engine wiring in ANV-041 |
+
 ## P1 — Sandbox and repo
 
 | Ticket | Status | Notes |

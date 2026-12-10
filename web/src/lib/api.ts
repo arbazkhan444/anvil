@@ -341,6 +341,90 @@ export type WorkspaceCheckoutListing = WorkspaceListing & {
   changed: WorkspaceChange[];
 };
 
+// ---- code-task specs and verification checks (ANV-030) ----
+
+/** A task's workload pack: pentest keeps the security tools, code adds checks. */
+export type TaskDomain = "code" | "pentest";
+
+/** One testable statement of a spec; id is stable across spec edits. */
+export type AcceptanceCriterion = {
+  id: string;
+  text: string;
+  /** the command, test or observable state that proves the criterion */
+  test_hint?: string;
+};
+
+/** The task's problem statement. Only an approved spec can close a goal. */
+export type TaskSpec = {
+  id: number;
+  task_id: number;
+  problem: string;
+  scope: string;
+  acceptance: AcceptanceCriterion[];
+  touch_list: string[];
+  risks: string;
+  status: "draft" | "approved" | "superseded";
+  approved_at?: string;
+  created_at: string;
+  updated_at: string;
+};
+
+/** The editable fields of a spec; the task id comes from the path. */
+export type TaskSpecInput = {
+  problem: string;
+  scope: string;
+  acceptance: AcceptanceCriterion[];
+  touch_list: string[];
+  risks: string;
+};
+
+export type VerificationRunKind =
+  | "build"
+  | "typecheck"
+  | "lint"
+  | "unit"
+  | "integration"
+  | "e2e"
+  | "visual"
+  | "api"
+  | "db"
+  | "manual";
+
+export type VerificationStatus = "pass" | "fail" | "error" | "skipped";
+
+/** One executed check. criterion_id is empty until the worker links the run. */
+export type VerificationRun = {
+  id: number;
+  task_id: number;
+  intent_id?: number;
+  criterion_id: string;
+  kind: VerificationRunKind;
+  target: string;
+  command: string;
+  status: VerificationStatus;
+  exit_code?: number;
+  duration_ms: number;
+  summary: unknown;
+  evidence_id?: number;
+  head_sha: string;
+  created_at: string;
+};
+
+/** The Checks tab payload: spec (null = none drafted), runs, checkout head, domain. */
+export type VerificationList = {
+  spec: TaskSpec | null;
+  runs: VerificationRun[];
+  checkout: { head_sha: string };
+  domain: TaskDomain;
+};
+
+// verificationEvidenceUrl is the API path of one run's evidence blob. It must be
+// fetched through apiFetch: the session token is an Authorization header, not a
+// cookie, so a plain <a href> would be rejected.
+export function verificationEvidenceUrl(taskId: string, runId: number): string {
+  return `/tasks/${encodeURIComponent(taskId)}/verifications/${runId}/evidence`;
+}
+
 export const api = {
   previewLLMPolicy: (input: LLMPolicyInput) => post<LLMCachePolicy>("/llm/policy", input),
   // Backend application version (injected via ldflags at release, default "dev").
@@ -428,6 +512,37 @@ export const api = {
   addTaskCredential: (id: string, input: TaskCredentialInput) =>
     post<TaskCredential>(`/tasks/${id}/credentials`, input),
   deleteTaskCredential: (id: string, cid: number) => del(`/tasks/${id}/credentials/${cid}`),
+  // Checks tab (ANV-030): spec, verification runs and the checkout head.
+  taskVerifications: (id: string) =>
+    get<VerificationList>(`/tasks/${encodeURIComponent(id)}/verifications`).then((r) => ({
+      spec: r.spec ?? null,
+      runs: arr(r.runs),
+      checkout: r.checkout ?? { head_sha: "" },
+      domain: r.domain === "code" ? ("code" as const) : ("pentest" as const),
+    })),
+  taskSpec: (id: string) => get<TaskSpec>(`/tasks/${encodeURIComponent(id)}/spec`),
+  saveTaskSpec: (id: string, body: TaskSpecInput) => post<TaskSpec>(`/tasks/${encodeURIComponent(id)}/spec`, body),
+  approveTaskSpec: (id: string) => post<TaskSpec>(`/tasks/${encodeURIComponent(id)}/spec/approve`),
+  setTaskDomain: (id: string, domain: TaskDomain) =>
+    put<{ domain: TaskDomain }>(`/tasks/${encodeURIComponent(id)}/domain`, { domain }),
+  // Verification evidence is a binary attachment behind the session token, so it
+  // downloads through apiFetch rather than a plain link.
+  downloadVerificationEvidence: async (id: string, runId: number) => {
+    if (MOCK) throw new Error(t("Evidence download is not available in mock mode"));
+    const r = await apiFetch(verificationEvidenceUrl(id, runId));
+    if (!r.ok) throw new Error(t("Evidence download failed: {error}", { error: r.status }));
+    const blob = await r.blob();
+    const disp = r.headers.get("Content-Disposition") ?? "";
+    const filename = disp.match(/filename="?([^"]+)"?/)?.[1] ?? `verification-${runId}.bin`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
   renameTaskCategory: (id: number, name: string) => patch<TaskCategory>(`/task-categories/${id}`, { name }),
   deleteTaskCategory: (id: number) => del<{ deleted: number }>(`/task-categories/${id}`),
   updateTaskCategory: (taskId: string, categoryId?: number) =>

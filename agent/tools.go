@@ -10,10 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/arbaz-wft/anvil/db"
-	"github.com/arbaz-wft/anvil/intercept"
 	acperm "github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
+	"github.com/arbaz-wft/anvil/db"
+	"github.com/arbaz-wft/anvil/evidence"
+	"github.com/arbaz-wft/anvil/intercept"
 )
 
 // compactIntents distills intents to {id, summary, state, asset_ids, parents,
@@ -154,6 +155,8 @@ type ToolSet struct {
 	as                  *db.AssetStore   // asset store (optional; nil = asset tools not available)
 	cs                  *db.CompanyStore // company store (optional)
 	ts                  *db.ExplorationStore
+	pg                  *db.DB          // Postgres handle for the code-domain verification tools (nil = unavailable)
+	evidence            *evidence.Store // content-addressed verification evidence (nil = check logs are not stored)
 	statefulGuard       *intercept.StatefulTargetGuard
 	strictGateConstant  *bool
 	worker              string
@@ -1631,6 +1634,15 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			if err != nil || evidenceNode == nil || (evidenceNode.Kind != db.KindFact && evidenceNode.Kind != db.KindFinding) {
 				return actool.Errorf("evidence_id must be a fact/finding node of this task (evidence from linked tasks cannot close this task's goals)"), nil
 			}
+			// Code tasks judge goals by the verification proof gate (approved spec
+			// criteria, passing runs, checkout head) instead of the pentest traffic
+			// rules below. Only an explicitly domain=code task takes this branch, so
+			// every pentest task keeps its existing rules unchanged.
+			if t.pg != nil && t.taskID > 0 {
+				if domain, err := t.pg.TaskDomain(ctx, t.taskID); err == nil && domain == "code" {
+					return t.proveCodeGoal(ctx, goal, ev, a.Reason)
+				}
+			}
 			// A fact proves a goal only when it was directly observed AND carries
 			// server-verified task-scoped provenance (#124, F5, #602): missing,
 			// unverified, or retired provenance fails closed and keeps the goal open.
@@ -1736,26 +1748,7 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 					return actool.Errorf(fmt.Sprintf("prove_goal refused: finding %d cannot close goal %d (%s). The finding remains recorded and visible; bind at least one verified traffic_ref matching the finding's asset via bind_finding_traffic, or for non-HTTP goals prove with an observed tool_output fact tied to a recorded tool_result or an operator_input fact backed by a recorded operator message. Goal %d stays open.", ev, goal, check.Reason, goal)), nil
 				}
 			}
-			_ = t.ts.Link(ev, db.RelProves, goal)
-			_ = t.ts.SetNodeState(goal, "met")
-			// Each time a goal is marked met, check whether [all goals] of this task are
-			// met; if so, automatically judge the task complete (set GoalMet) — no need to
-			// rely on the model explicitly calling goal_met.
-			if goals, err := t.ts.ListByKind(db.KindGoal, 1000); err == nil && len(goals) > 0 {
-				allMet := true
-				for _, g := range goals {
-					if g.State != "met" {
-						allMet = false
-						break
-					}
-				}
-				if allMet {
-					t.GoalMet = true
-					t.Reason = fmt.Sprintf("all %d goals are met (last triggered by goal %d)", len(goals), goal)
-					return actool.Text(fmt.Sprintf("goal %d marked met; all goals of this task are met — the task is automatically judged complete", goal)), nil
-				}
-			}
-			return actool.Text(fmt.Sprintf("goal %d marked met", goal)), nil
+			return t.closeGoal(goal, ev, a.Reason)
 		})
 }
 

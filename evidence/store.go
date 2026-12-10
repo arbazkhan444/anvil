@@ -403,6 +403,11 @@ AND NOT EXISTS(SELECT 1 FROM finding_traffic_bindings b WHERE b.snapshot_id=s.id
 		if err != nil {
 			return err
 		}
+		// Verification artifacts share this blob tree and are referenced by a
+		// different table; without them the sweep below would delete check logs.
+		if err := s.VerificationBlobRefs(ctx, refs); err != nil {
+			return err
+		}
 		for _, root := range []string{filepath.Join(s.Dir, "blobs"), filepath.Join(s.Dir, ".staging")} {
 			err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 				if os.IsNotExist(err) {

@@ -253,6 +253,18 @@ CREATE TABLE specs (
 );
 CREATE UNIQUE INDEX specs_one_open_per_task ON specs(task_id) WHERE status <> 'superseded';
 
+CREATE TABLE verification_evidence (
+  id          BIGSERIAL PRIMARY KEY,
+  task_id     BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  kind        TEXT NOT NULL,                 -- check_log|junit|screenshot|...
+  sha256      TEXT NOT NULL,                 -- content-addressed blob
+  size        BIGINT NOT NULL,
+  media_type  TEXT NOT NULL DEFAULT '',
+  meta        JSONB NOT NULL DEFAULT '{}',
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (task_id, sha256, kind)
+);
+
 CREATE TABLE verification_runs (
   id          BIGSERIAL PRIMARY KEY,
   task_id     BIGINT NOT NULL,
@@ -333,8 +345,7 @@ Validation moves from `checkFactAnchorAssets` (`db/exploration.go:256-288`) to `
 ALTER TABLE tasks
   ADD COLUMN domain TEXT NOT NULL DEFAULT 'pentest'
     CHECK (domain IN ('pentest','code')),
-  ADD COLUMN repo_id BIGINT REFERENCES repos(id),
-  ADD COLUMN spec_id BIGINT REFERENCES specs(id);
+  ADD COLUMN repo_id BIGINT REFERENCES repos(id);
 ```
 
 ANVIL ships with the default flipped to `code` for new tasks (config `ANVIL_DEFAULT_DOMAIN=code`).
