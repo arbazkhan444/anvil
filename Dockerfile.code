@@ -1,0 +1,90 @@
+# ANVIL coding-task worker image (ANV-010).
+#
+# The sandbox runner selects this image for coding runs — a Code conversation
+# sandbox whose run id starts with "code-" (agent.CodeSandboxPrefix), or an exec
+# request that sets domain=code — and keeps Dockerfile.worker for analysis
+# tasks. It carries the same containment contract as Dockerfile.worker: uid/gid
+# 10001, read-only rootfs at run time, cap_drop ALL, no-new-privileges, no docker
+# socket, no setuid binaries, and /workspace as the only task rw mount.
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+
+# Toolchain pins. Node and Go come from the official upstream tarballs and both
+# are verified against these digests before extraction; TARGETARCH (set by
+# buildx; amd64 keeps a plain `docker build` working) picks the build.
+ARG TARGETARCH=amd64
+ARG NODE_VERSION=22.24.0
+ARG NODE_SHA256_AMD64=d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2
+ARG NODE_SHA256_ARM64=2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152
+ARG GO_VERSION=1.26.12
+ARG GO_SHA256_AMD64=625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f
+ARG GO_SHA256_ARM64=f9d17b1a3568a74cf5ff519f43de64dd6b90460fb0fc875324b3df8aba991428
+ARG PNPM_VERSION=12.28.0
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      bash build-essential ca-certificates chromium curl fonts-liberation \
+      git jq make openssh-client pkg-config python3 python3-venv ripgrep \
+      sqlite3 unzip xz-utils; \
+    rm -rf /var/lib/apt/lists/*; \
+    groupadd -g 10001 exec; \
+    useradd -u 10001 -g 10001 -d /home/exec -m -s /bin/bash exec; \
+    mkdir -p /workspace /home/exec; \
+    chown -R 10001:10001 /workspace /home/exec
+
+# Node 22 LTS plus pnpm through corepack. The prepared corepack cache lives in
+# the image (not in $HOME) so uid 10001 can run pnpm on the read-only rootfs.
+ENV COREPACK_HOME=/usr/local/share/corepack
+RUN set -eux; \
+    case "${TARGETARCH}" in \
+      amd64) node_arch=x64; node_sha="${NODE_SHA256_AMD64}" ;; \
+      arm64) node_arch=arm64; node_sha="${NODE_SHA256_ARM64}" ;; \
+      *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSLo /tmp/node.tar.xz \
+      "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${node_arch}.tar.xz"; \
+    echo "${node_sha}  /tmp/node.tar.xz" | sha256sum -c -; \
+    mkdir -p /usr/local/lib/nodejs; \
+    tar -xJf /tmp/node.tar.xz -C /usr/local/lib/nodejs --strip-components=1; \
+    rm -f /tmp/node.tar.xz; \
+    for bin in node npm npx corepack; do \
+      ln -sf "/usr/local/lib/nodejs/bin/${bin}" "/usr/local/bin/${bin}"; \
+    done; \
+    corepack enable --install-directory /usr/local/bin; \
+    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack prepare "pnpm@${PNPM_VERSION}" --activate; \
+    node --version; \
+    pnpm --version
+
+# Go toolchain from the official tarball.
+RUN set -eux; \
+    case "${TARGETARCH}" in \
+      amd64) go_arch=amd64; go_sha="${GO_SHA256_AMD64}" ;; \
+      arm64) go_arch=arm64; go_sha="${GO_SHA256_ARM64}" ;; \
+      *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSLo /tmp/go.tar.gz "https://go.dev/dl/go${GO_VERSION}.linux-${go_arch}.tar.gz"; \
+    echo "${go_sha}  /tmp/go.tar.gz" | sha256sum -c -; \
+    tar -C /usr/local -xzf /tmp/go.tar.gz; \
+    rm -f /tmp/go.tar.gz; \
+    /usr/local/go/bin/go version
+ENV PATH=/usr/local/go/bin:$PATH
+
+# artex-runner sets PYTHONPYCACHEPREFIX to this directory for every worker, so
+# prebuild the system modules here to keep imports from recompiling them (same
+# step as Dockerfile.worker).
+RUN python3 -X pycache_prefix=/usr/local/lib/artex-pycache -m compileall -q -j0 \
+      "$(python3 -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')" /usr/lib/python3/dist-packages
+
+# No setuid/setgid binaries anywhere (the distro chrome-sandbox is stripped
+# here too). Headless Chromium therefore relies on unprivileged user namespaces,
+# and a runtime that blocks them must pass --no-sandbox.
+RUN set -eux; \
+    find / -xdev -perm /6000 -type f -exec chmod a-s {} +
+
+USER 10001:10001
+WORKDIR /workspace
+ENV HOME=/home/exec \
+    LANG=C.UTF-8 \
+    TERM=xterm \
+    CHROME_BIN=/usr/bin/chromium
+CMD ["sleep", "infinity"]

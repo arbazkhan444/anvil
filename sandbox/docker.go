@@ -28,6 +28,7 @@ type DockerConfig struct {
 	MCPProfiles       map[string]MCPProfile // administrator-owned; never populated from exec requests
 	SocketPath        string                // default /var/run/docker.sock
 	WorkerImage       string                // default artex-worker:local
+	CodeWorkerImage   string                // default anvil-worker-code:local; coding runs only
 	ProxyImage        string                // default artex-egress-proxy:local
 	WorkspaceRoot     string                // panel/runner path, default /app/data/tasks
 	HostWorkspaceRoot string                // host path used in Docker bind mounts (defaults to WorkspaceRoot)
@@ -86,6 +87,9 @@ func NewDockerBackend(cfg DockerConfig) *DockerBackend {
 	}
 	if cfg.WorkerImage == "" {
 		cfg.WorkerImage = DefaultWorkerImage
+	}
+	if cfg.CodeWorkerImage == "" {
+		cfg.CodeWorkerImage = DefaultCodeWorkerImage
 	}
 	if cfg.ProxyImage == "" {
 		cfg.ProxyImage = DefaultProxyImage
@@ -642,7 +646,27 @@ func scopeFingerprint(domains, cidrs []string) string {
 	return strings.Join(d, ",") + "|" + strings.Join(c, ",")
 }
 
+// workerImageFor picks the worker image for a run: coding runs — a Code
+// conversation sandbox run id (agent.CodeSandboxPrefix) or an exec request that
+// names DomainCode — get CodeWorkerImage, everything else keeps WorkerImage. A
+// deployment without a code image configured stays on WorkerImage.
+func (b *DockerBackend) workerImageFor(taskID, domain string) string {
+	if strings.EqualFold(strings.TrimSpace(domain), DomainCode) || strings.HasPrefix(taskID, CodeTaskPrefix) {
+		if img := strings.TrimSpace(b.cfg.CodeWorkerImage); img != "" {
+			return img
+		}
+	}
+	return b.cfg.WorkerImage
+}
+
 func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDomains, scopeCIDRs []string) (*taskContainers, error) {
+	return b.ensureTaskDomain(ctx, taskID, scopeDomains, scopeCIDRs, "")
+}
+
+// ensureTaskDomain is ensureTask for a run that names its workload domain. The
+// domain is only consulted when a worker container is created, so a run reusing
+// an existing worker keeps that worker's image.
+func (b *DockerBackend) ensureTaskDomain(ctx context.Context, taskID string, scopeDomains, scopeCIDRs []string, domain string) (*taskContainers, error) {
 	b.mu.Lock()
 	tc := b.tasks[taskID]
 	if tc == nil {
@@ -650,11 +674,15 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 		b.tasks[taskID] = tc
 	}
 	b.mu.Unlock()
-	return b.ensureTaskState(ctx, tc, scopeDomains, scopeCIDRs, nil)
+	return b.ensureTaskStateDomain(ctx, tc, scopeDomains, scopeCIDRs, nil, domain)
 }
 
 // MCP callers pin a lifecycle epoch so a pause/delete cannot revive task resources.
 func (b *DockerBackend) ensureTaskState(ctx context.Context, tc *taskContainers, scopeDomains, scopeCIDRs []string, epoch *uint64) (*taskContainers, error) {
+	return b.ensureTaskStateDomain(ctx, tc, scopeDomains, scopeCIDRs, epoch, "")
+}
+
+func (b *DockerBackend) ensureTaskStateDomain(ctx context.Context, tc *taskContainers, scopeDomains, scopeCIDRs []string, epoch *uint64, domain string) (*taskContainers, error) {
 	tc.cleanupMu.Lock()
 	defer tc.cleanupMu.Unlock()
 	// Delete may have completed while this request waited for the lifecycle lock.
@@ -782,7 +810,7 @@ func (b *DockerBackend) ensureTaskState(ctx context.Context, tc *taskContainers,
 		proxyURL := fmt.Sprintf("http://%s:%d", proxyName, DefaultProxyPort)
 		socksURL := fmt.Sprintf("socks5h://%s:%d", proxyName, DefaultSocksPort)
 		workerSpec := map[string]any{
-			"Image":      b.cfg.WorkerImage,
+			"Image":      b.workerImageFor(taskID, domain),
 			"Cmd":        []string{"/usr/local/bin/artex-exec-wrap", "--init"},
 			"User":       fmt.Sprintf("%d:%d", WorkerUID, WorkerGID),
 			"WorkingDir": "/workspace",
@@ -861,7 +889,7 @@ func (b *DockerBackend) ensureWorkerStarted(ctx context.Context, tc *taskContain
 // Exec runs req.Argv directly inside the task's worker container via /usr/local/bin/artex-exec-wrap
 // (zero shell interpolation, isolated process group, SIGTERM -> 5s -> SIGKILL on timeout).
 func (b *DockerBackend) Exec(ctx context.Context, taskID string, req ExecRequest) (ExecResponse, error) {
-	tc, err := b.ensureTask(ctx, taskID, req.ScopeDomains, req.ScopeCIDRs)
+	tc, err := b.ensureTaskDomain(ctx, taskID, req.ScopeDomains, req.ScopeCIDRs, req.Domain)
 	if err != nil {
 		return ExecResponse{}, err
 	}

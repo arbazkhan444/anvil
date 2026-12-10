@@ -126,3 +126,24 @@ export const sidebarItems: NavGroup[] = [
     ],
   },
 ];
+
+// Items that only make sense in the pentest pack. Code mode hides them from the
+// shell; the routes stay reachable by URL until route gating lands.
+export const PENTEST_ONLY_ITEM_IDS = new Set([
+  "findings",
+  "assets",
+  "sync",
+  "traffic",
+  "browser",
+  "asset-intercept",
+]);
+
+export function filterSidebarItems(
+  groups: NavGroup[],
+  mode: "code" | "pentest",
+): NavGroup[] {
+  if (mode === "pentest") return groups;
+  return groups
+    .map((group) => ({ ...group, items: group.items.filter((item) => !PENTEST_ONLY_ITEM_IDS.has(item.id)) }))
+    .filter((group) => group.items.length > 0);
+}

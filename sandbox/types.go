@@ -12,28 +12,39 @@ const (
 	ModeRequired = "required"
 	ModeOff      = "off"
 
-	EnvSandboxMode   = "ARTEX_SANDBOX"
-	EnvRunnerURL     = "ARTEX_RUNNER_URL"
-	EnvRunnerToken   = "ARTEX_RUNNER_TOKEN"
-	EnvWorkerImage   = "ARTEX_WORKER_IMAGE"
-	EnvProxyImage    = "ARTEX_EGRESS_PROXY_IMAGE"
-	EnvWorkspaceRoot = "ARTEX_WORKSPACE_ROOT"
-	EnvAuditRoot     = "ARTEX_AUDIT_ROOT"
-	EnvTaskNetPrefix = "ARTEX_TASK_NET_PREFIX"
-	EnvEgressNet     = "ARTEX_EGRESS_NET"
-	EnvRunnerBackend = "ARTEX_RUNNER_BACKEND"
+	EnvSandboxMode     = "ARTEX_SANDBOX"
+	EnvRunnerURL       = "ARTEX_RUNNER_URL"
+	EnvRunnerToken     = "ARTEX_RUNNER_TOKEN"
+	EnvWorkerImage     = "ARTEX_WORKER_IMAGE"
+	EnvCodeWorkerImage = "ARTEX_CODE_WORKER_IMAGE"
+	EnvProxyImage      = "ARTEX_EGRESS_PROXY_IMAGE"
+	EnvWorkspaceRoot   = "ARTEX_WORKSPACE_ROOT"
+	EnvAuditRoot       = "ARTEX_AUDIT_ROOT"
+	EnvTaskNetPrefix   = "ARTEX_TASK_NET_PREFIX"
+	EnvEgressNet       = "ARTEX_EGRESS_NET"
+	EnvRunnerBackend   = "ARTEX_RUNNER_BACKEND"
 
 	BackendDocker     = "docker"
 	BackendKubernetes = "kubernetes"
 
-	DefaultRunnerURL     = "http://artex-runner:8789"
-	DefaultRunnerAddr    = ":8789"
-	DefaultWorkerImage   = "artex-worker:local"
-	DefaultProxyImage    = "artex-egress-proxy:local"
-	DefaultWorkspaceRoot = "/app/data/tasks"
-	DefaultAuditRoot     = "/app/data/egress-audit"
-	DefaultTaskNetPrefix = "artex-task-"
-	DefaultEgressNet     = "egress-net"
+	// DomainCode is the ExecRequest.Domain value that selects the coding
+	// worker image. Empty, or any other value, keeps the default worker image.
+	DomainCode = "code"
+
+	// CodeTaskPrefix marks a Code conversation sandbox run id. It mirrors
+	// agent.CodeSandboxPrefix; agent imports sandbox, so the literal is repeated
+	// here and those runs get the coding worker image too.
+	CodeTaskPrefix = "code-"
+
+	DefaultRunnerURL       = "http://artex-runner:8789"
+	DefaultRunnerAddr      = ":8789"
+	DefaultWorkerImage     = "artex-worker:local"
+	DefaultCodeWorkerImage = "anvil-worker-code:local"
+	DefaultProxyImage      = "artex-egress-proxy:local"
+	DefaultWorkspaceRoot   = "/app/data/tasks"
+	DefaultAuditRoot       = "/app/data/egress-audit"
+	DefaultTaskNetPrefix   = "artex-task-"
+	DefaultEgressNet       = "egress-net"
 
 	DefaultProxyPort = 3128
 	DefaultSocksPort = 1080
@@ -74,7 +85,11 @@ var (
 
 // ExecRequest is the request body for POST /v1/tasks/{id}/exec.
 type ExecRequest struct {
-	Argv         []string          `json:"argv"`
+	Argv []string `json:"argv"`
+	// Domain optionally names the run's workload domain. DomainCode selects the
+	// coding worker image; empty or any other value keeps the default worker
+	// image, so older callers and unknown domains stay on the current image.
+	Domain       string            `json:"domain,omitempty"`
 	Workdir      string            `json:"workdir,omitempty"`
 	TimeoutMS    int               `json:"timeout_ms,omitempty"`
 	Env          map[string]string `json:"env,omitempty"`
