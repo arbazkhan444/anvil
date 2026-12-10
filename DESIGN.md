@@ -478,7 +478,11 @@ This is the only engine-level behavior change that matters. It ships behind `tas
 | api | project's test harness or `assert_api` | request/response + status/JSON path | assertion result |
 | db | project fixtures/migrations | query output + schema hash | assertion result |
 
-### 9.4 Honest limits
+### 9.4 Reviewer gate
+
+A code goal above `ANVIL_REVIEW_THRESHOLD` changed lines (default 150) needs a reviewer verdict. The verdict runs inside `prove_goal`: `DiffStat` (base..worktree, including untracked files) feeds a one-shot `code_reviewer` call; the reply must start with `VERDICT: PASS|FAIL`; the raw reply is stored as evidence and the verdict as a `manual`/`reviewer` verification run at the checkout head. `evaluateCodeProof` requires a passing reviewer run only when the diff is at or above the threshold. Below it, a synthetic pass records `required:false`. A failed verdict is visible in the planner prefetch, which includes the last 20 verification runs.
+
+### 9.5 Honest limits
 
 - A green suite proves what the suite asserts, not correctness. The spec's acceptance criteria are the contract; weak criteria produce weak proofs. Intake must write testable criteria, and the reviewer must reject untestable ones.
 - Visual diffs need baselines; v1 accepts "no baseline → record as manual evidence", never as pass.

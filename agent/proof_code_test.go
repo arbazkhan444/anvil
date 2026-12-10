@@ -115,18 +115,57 @@ func TestCodeProofEvaluate(t *testing.T) {
 			want: "2 acceptance criteria verified",
 		},
 		{
-			name: "reviewer required but missing",
+			name: "large change needs a reviewer and has none",
 			mutate: func(in *codeProofInput) {
-				in.ReviewerRequired = true
+				in.DiffLines = 200
+				in.ReviewThreshold = 150
 			},
 			met:  false,
 			want: "reviewer pass is required",
 		},
 		{
-			name: "reviewer required and passed",
+			name: "large change with a passing reviewer",
 			mutate: func(in *codeProofInput) {
-				in.ReviewerRequired = true
+				in.DiffLines = 200
+				in.ReviewThreshold = 150
 				in.ReviewerPass = true
+			},
+			met:  true,
+			want: "2 acceptance criteria verified",
+		},
+		{
+			name: "large change with a failed reviewer",
+			mutate: func(in *codeProofInput) {
+				in.DiffLines = 200
+				in.ReviewThreshold = 150
+				in.ReviewerPass = false
+			},
+			met:  false,
+			want: "reviewer pass is required",
+		},
+		{
+			name: "small change needs no reviewer",
+			mutate: func(in *codeProofInput) {
+				in.DiffLines = 40
+				in.ReviewThreshold = 150
+			},
+			met:  true,
+			want: "2 acceptance criteria verified",
+		},
+		{
+			name: "change exactly at the threshold needs a reviewer",
+			mutate: func(in *codeProofInput) {
+				in.DiffLines = 150
+				in.ReviewThreshold = 150
+			},
+			met:  false,
+			want: "reviewer pass is required",
+		},
+		{
+			name: "no threshold disables the reviewer gate",
+			mutate: func(in *codeProofInput) {
+				in.DiffLines = 5000
+				in.ReviewThreshold = 0
 			},
 			met:  true,
 			want: "2 acceptance criteria verified",

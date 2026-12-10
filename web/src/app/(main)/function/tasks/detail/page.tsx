@@ -56,6 +56,7 @@ import { initialTaskDetailState, taskDetailReducer } from "./_state/task-detail.
 import { initTaskLLMControlState, type TaskLLMDraft, taskLLMControlReducer } from "./_state/task-llm-control.reducer";
 import { AssetsTab } from "./_tabs/assets-tab";
 import { BroadcastTab } from "./_tabs/broadcast-tab";
+import { ChangeSetTab } from "./_tabs/change-set-tab";
 import { ChecksTab } from "./_tabs/checks-tab";
 import { CoverageGraphTab } from "./_tabs/coverage-graph-tab";
 import { CredentialsTab } from "./_tabs/credentials-tab";
@@ -75,6 +76,7 @@ const TABS = [
   { value: "findings", label: t("Findings") },
   { value: "retests", label: t("Retests") },
   { value: "checks", label: t("Checks") },
+  { value: "changes", label: t("Changes") },
   { value: "assets", label: t("Test assets") },
   { value: "credentials", label: t("Credentials") },
   { value: "coverage", label: t("Asset coverage") },
@@ -573,6 +575,9 @@ function TaskDetailInner() {
         </TabsContent>
         <TabsContent value="checks" className="mt-0">
           <ChecksTab key={id} taskId={id} />
+        </TabsContent>
+        <TabsContent value="changes" className="mt-0">
+          <ChangeSetTab key={id} taskId={id} />
         </TabsContent>
         <TabsContent value="assets" className="mt-0">
           <AssetsTab taskId={id} />

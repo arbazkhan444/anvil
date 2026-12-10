@@ -22,6 +22,16 @@ Source of truth for tickets: [DESIGN.md](DESIGN.md) §19. Update this file as wo
 | ANV-023 Repo-aware prefetch | Deferred to P4/P6 | Needs `tasks.domain` (ANV-040) and the repo index (ANV-060); no specs/checks tables yet |
 | ANV-024 Chat code path hardening | Done | Network removal retries on active endpoints; delete cleans the conversation sandbox; verified normal turn and delete-while-running leave no worker/network |
 
+## P5 — Intake, spec, review
+
+| Ticket | Status | Notes |
+|---|---|---|
+| ANV-050 Spec schema + API | Done (P3) | specs table, GET/POST/approve, domain control |
+| ANV-051 Clarification tool | Pending | `request_clarification` + blocking intake |
+| ANV-052 Intake prompt + testable criteria | Pending | Prompt seeded; needs the tool flow |
+| ANV-053 Change set diff + review | Done | `/change-set` diff + stat, Changes tab with diff/files, approve/reject records `human_review` runs. UI approve verified (run id 5) |
+| ANV-054 Review packet | Pending | Reporter summary with evidence |
+
 ## P4 — Task loop
 
 | Ticket | Status | Notes |
@@ -31,7 +41,7 @@ Source of truth for tickets: [DESIGN.md](DESIGN.md) §19. Update this file as wo
 | ANV-042 Generic anchors | Done | Migration 0033, entity anchors + nullable asset, legacy asset anchors kept |
 | ANV-043 Code planner/worker prompts | Done | Prompts now require file_scope/criterion_ids; spec + checkout are in the planner prefetch |
 | ANV-044 File leases | Done | `file_scope` on intents, overlap guard for open/running intents (code only) |
-| ANV-045 Reviewer trigger | Pending | Policy supports ReviewerRequired/Pass; engine trigger + record still to build |
+| ANV-045 Reviewer trigger | Done | `DiffStat` + one-shot reviewer inside `prove_goal`; verdict as a `manual/reviewer` run; below-threshold attestation. Live: task 10 reviewer run `required:false` (1 line); threshold path unit-tested |
 
 ## P3 — Verification
 

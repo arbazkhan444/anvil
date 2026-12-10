@@ -19,12 +19,18 @@ import (
 // codeProofInput is everything the code proof policy judges. Runs are the
 // task's verification runs in creation order (ids ascending).
 type codeProofInput struct {
-	Approved         bool
-	Criteria         []db.AcceptanceCriterion
-	Runs             []db.VerificationRun
-	CheckoutHead     string
-	ReviewerRequired bool
-	ReviewerPass     bool
+	Approved     bool
+	Criteria     []db.AcceptanceCriterion
+	Runs         []db.VerificationRun
+	CheckoutHead string
+	// DiffLines is the size of the change set (added+deleted lines plus
+	// untracked-file lines). ReviewThreshold is the size at which a reviewer pass
+	// becomes mandatory; 0 disables the reviewer gate.
+	DiffLines       int
+	ReviewThreshold int
+	// ReviewerPass reports whether the latest reviewer run approved the exact
+	// head+diff being proved (see reviewerPassed).
+	ReviewerPass bool
 }
 
 // codeProofKinds are the run kinds that can prove a code criterion. "manual" is
@@ -88,18 +94,16 @@ func evaluateCodeProof(in codeProofInput) (bool, string) {
 		}
 		verified++
 	}
-	if in.ReviewerRequired && !in.ReviewerPass {
-		return false, "a reviewer pass is required for this change set and none exists"
+	if in.ReviewThreshold > 0 && in.DiffLines >= in.ReviewThreshold && !in.ReviewerPass {
+		return false, fmt.Sprintf("a reviewer pass is required for a %d-line change set (threshold %d) and none matches the current head and diff", in.DiffLines, in.ReviewThreshold)
 	}
 	return true, fmt.Sprintf("%d acceptance criteria verified by passing runs", verified)
 }
 
-// proveCodeGoal is prove_goal's code-domain branch. It loads the spec, the
-// task's runs and the checkout head, then either refuses (keeping the goal
+// proveCodeGoal is prove_goal's code-domain branch. It loads the spec, sizes
+// the checkout diff, runs (or reuses) the reviewer when the change set crosses
+// the threshold, loads the task's runs, then either refuses (keeping the goal
 // open) or closes the goal through the shared tail.
-//
-// ReviewerRequired stays false here: the reviewer trigger (line threshold) is a
-// separate ticket, and the policy already supports it once the task records one.
 func (t *ToolSet) proveCodeGoal(ctx context.Context, goalID, evidenceID int64, reason string) (actool.Result, error) {
 	if t.pg == nil {
 		return actool.Errorf("prove_goal refused: the code proof gate requires the Postgres store, and this agent has no database handle"), nil
@@ -108,19 +112,45 @@ func (t *ToolSet) proveCodeGoal(ctx context.Context, goalID, evidenceID int64, r
 	if err != nil {
 		return actool.Errorf(fmt.Sprintf("prove_goal refused (fail-closed): the task's spec could not be read (%v). Goal %d stays open.", err, goalID)), nil
 	}
-	runs, err := t.pg.ListVerificationRuns(ctx, t.taskID)
-	if err != nil {
-		return actool.Errorf(fmt.Sprintf("prove_goal refused (fail-closed): the task's verification runs could not be read (%v). Goal %d stays open.", err, goalID)), nil
-	}
 	head := ""
+	diffLines := 0
+	diffSHA := ""
 	checkout, err := t.pg.CheckoutByTask(ctx, strconv.FormatInt(t.taskID, 10))
 	if err != nil {
 		return actool.Errorf(fmt.Sprintf("prove_goal refused (fail-closed): the task checkout could not be read (%v). Goal %d stays open.", err, goalID)), nil
 	}
+	// The reviewer gate only matters when a threshold is wired. A checkout is
+	// required in that case: an unsized diff cannot be judged.
+	needDiff := t.reviewThreshold > 0
 	if checkout != nil {
 		head = checkout.HeadSHA
 	}
-	in := codeProofInput{Runs: runs, CheckoutHead: head}
+	if needDiff && checkout == nil {
+		return actool.Errorf(fmt.Sprintf("prove_goal refused (fail-closed): the code reviewer needs a task checkout and none exists. Goal %d stays open.", goalID)), nil
+	}
+	if needDiff {
+		if _, diffLines, diffSHA, _, err = DiffStat(ctx, checkout.Path, checkout.BaseSHA); err != nil {
+			return actool.Errorf(fmt.Sprintf("prove_goal refused (fail-closed): the change set could not be sized (%v). Goal %d stays open.", err, goalID)), nil
+		}
+	}
+	// Run or reuse the reviewer before reading the runs, so its verdict is part
+	// of this judgment. It is idempotent per diff; an error fails closed.
+	if t.reviewChange != nil {
+		if err := t.reviewChange(ctx, t.taskID); err != nil {
+			return actool.Errorf(fmt.Sprintf("prove_goal refused (fail-closed): the reviewer could not run (%v). Goal %d stays open.", err, goalID)), nil
+		}
+	}
+	runs, err := t.pg.ListVerificationRuns(ctx, t.taskID)
+	if err != nil {
+		return actool.Errorf(fmt.Sprintf("prove_goal refused (fail-closed): the task's verification runs could not be read (%v). Goal %d stays open.", err, goalID)), nil
+	}
+	in := codeProofInput{
+		Runs:            runs,
+		CheckoutHead:    head,
+		DiffLines:       diffLines,
+		ReviewThreshold: t.reviewThreshold,
+		ReviewerPass:    reviewerPassed(runs, head, diffSHA),
+	}
 	if spec != nil {
 		in.Approved = spec.Status == "approved"
 		in.Criteria = spec.Acceptance

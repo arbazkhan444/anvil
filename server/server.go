@@ -882,6 +882,8 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/tasks/{id}/spec/approve", perm.Authenticated, s.approveTaskSpec)
 	s.handle(mux, "GET /api/tasks/{id}/verifications", perm.Authenticated, s.listTaskVerifications)
 	s.handle(mux, "GET /api/tasks/{id}/verifications/{run}/evidence", perm.Authenticated, s.getVerificationEvidence)
+	s.handle(mux, "GET /api/tasks/{id}/change-set", perm.Authenticated, s.getTaskChangeSet)
+	s.handle(mux, "POST /api/tasks/{id}/review", perm.Authenticated, s.reviewTaskChange)
 	s.handle(mux, "POST /api/tasks/{id}/archive", perm.Authenticated, s.queueTaskArchive)
 	s.handle(mux, "POST /api/tasks/archive/batch", perm.Authenticated, s.queueTaskArchivesBatch)
 	s.handle(mux, "POST /api/task-archives/{id}/restore", perm.Authenticated, s.queueTaskArchiveRestore)

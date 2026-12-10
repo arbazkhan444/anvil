@@ -425,6 +425,43 @@ export function verificationEvidenceUrl(taskId: string, runId: number): string {
   return `/tasks/${encodeURIComponent(taskId)}/verifications/${runId}/evidence`;
 }
 
+// ---- change set and human review (ANV-053) ----
+
+/** How one file entered the change set; binary reports no line counts. */
+export type TaskChangeFileStatus = "added" | "modified" | "deleted" | "untracked" | "binary";
+
+/** One file of the task checkout diff against its base commit. */
+export type TaskChangeFile = {
+  path: string;
+  added: number;
+  deleted: number;
+  status: TaskChangeFileStatus;
+};
+
+/** The Changes tab payload: refs, per-file counts, and the unified patch. */
+export type TaskChangeSet = {
+  branch: string;
+  base_sha: string;
+  head_sha: string;
+  files: TaskChangeFile[];
+  total_added: number;
+  total_deleted: number;
+  /** unified diff of tracked files; untracked files are listed only */
+  diff: string;
+  /** true when the patch exceeded the backend's 2 MiB cap */
+  truncated: boolean;
+};
+
+export type ReviewDecision = "approve" | "reject";
+
+export type ReviewInput = {
+  decision: ReviewDecision;
+  /** required for a rejection */
+  note?: string;
+  /** pins the review to the head the reviewer saw; a newer head is a conflict */
+  head_sha?: string;
+};
+
 export const api = {
   previewLLMPolicy: (input: LLMPolicyInput) => post<LLMCachePolicy>("/llm/policy", input),
   // Backend application version (injected via ldflags at release, default "dev").
@@ -523,6 +560,12 @@ export const api = {
   taskSpec: (id: string) => get<TaskSpec>(`/tasks/${encodeURIComponent(id)}/spec`),
   saveTaskSpec: (id: string, body: TaskSpecInput) => post<TaskSpec>(`/tasks/${encodeURIComponent(id)}/spec`, body),
   approveTaskSpec: (id: string) => post<TaskSpec>(`/tasks/${encodeURIComponent(id)}/spec/approve`),
+  // Changes tab (ANV-053): the checkout diff against its base commit, and the
+  // human approve/reject recorded as a manual verification run.
+  taskChangeSet: (id: string) =>
+    get<TaskChangeSet>(`/tasks/${encodeURIComponent(id)}/change-set`).then((r) => ({ ...r, files: arr(r.files) })),
+  reviewTaskChange: (id: string, input: ReviewInput) =>
+    post<VerificationRun>(`/tasks/${encodeURIComponent(id)}/review`, input),
   setTaskDomain: (id: string, domain: TaskDomain) =>
     put<{ domain: TaskDomain }>(`/tasks/${encodeURIComponent(id)}/domain`, { domain }),
   // Verification evidence is a binary attachment behind the session token, so it

@@ -36,21 +36,23 @@ type Planner struct {
 	triage            TriageClient // advisory decision-model client (agent/triage.go); nil = off
 	prov              llm.Provider
 	model             string
-	tx                *transcript.Store                      // raw LLM conversation persistence (nil = off)
-	window            int                                    // context window in tokens (for compaction)
-	windowFn          func() int                             // optional dynamic task-chain minimum
-	maxTurns          int                                    // max agent turns per run (0 = unlimited)
-	killWork          func(intentID int64) error             // engine callback to terminate a running work (nil = off)
-	steerWork         func(intentID int64, msg string) error // engine callback to steer a running work mid-run (nil = off)
-	proxyAddr         string                                 // recording proxy for WebFetch (empty = direct)
-	proxyCACert       string                                 // recording proxy's CA cert path (HTTPS verify)
-	webSearch         WebSearchOpts                          // web_search tool backend selection (off by default)
-	workDir           string                                 // shared work dir (surfaced in prompt as artifact-output target)
-	injectConstraints func() bool                            // resolver: inject task operation constraints into system prompt? (nil = yes)
-	nonStreamingFn    func() bool                            // resolver: use non-streaming (Complete) path? (nil = streaming)
-	noaEnabledFn      func() bool                            // resolver: use experimental noa compaction? (nil = off)
-	maxTokensFn       func() int                             // resolver: per-reply output cap (nil/0 = send no cap)
-	compactor         *Compactor                             // cold-node compaction (§7); nil = disabled
+	tx                *transcript.Store                             // raw LLM conversation persistence (nil = off)
+	window            int                                           // context window in tokens (for compaction)
+	windowFn          func() int                                    // optional dynamic task-chain minimum
+	maxTurns          int                                           // max agent turns per run (0 = unlimited)
+	killWork          func(intentID int64) error                    // engine callback to terminate a running work (nil = off)
+	steerWork         func(intentID int64, msg string) error        // engine callback to steer a running work mid-run (nil = off)
+	reviewChange      func(ctx context.Context, taskID int64) error // thresholded reviewer runner (nil = off)
+	reviewThreshold   int                                           // changed-line threshold for requiring a reviewer pass (0 = off)
+	proxyAddr         string                                        // recording proxy for WebFetch (empty = direct)
+	proxyCACert       string                                        // recording proxy's CA cert path (HTTPS verify)
+	webSearch         WebSearchOpts                                 // web_search tool backend selection (off by default)
+	workDir           string                                        // shared work dir (surfaced in prompt as artifact-output target)
+	injectConstraints func() bool                                   // resolver: inject task operation constraints into system prompt? (nil = yes)
+	nonStreamingFn    func() bool                                   // resolver: use non-streaming (Complete) path? (nil = streaming)
+	noaEnabledFn      func() bool                                   // resolver: use experimental noa compaction? (nil = off)
+	maxTokensFn       func() int                                    // resolver: per-reply output cap (nil/0 = send no cap)
+	compactor         *Compactor                                    // cold-node compaction (§7); nil = disabled
 	// lessonsBlock is the raw RSI evidence block. Empty = off. Plan() frames it
 	// with a per-run data envelope (field=lessons) and appends it after the
 	// rendered system prompt. The server renders the text from outcome records.
@@ -175,6 +177,16 @@ func (p *Planner) SetKillWork(fn func(intentID int64) error) { p.killWork = fn }
 // SetSteerWork wires the engine's per-work steering callback so the planner's
 // steer_work tool can inject a mid-run course-correction into a running worker.
 func (p *Planner) SetSteerWork(fn func(intentID int64, msg string) error) { p.steerWork = fn }
+
+// SetReviewChange wires the thresholded reviewer runner (ANV-045) that
+// prove_goal calls before judging the task's verification runs.
+func (p *Planner) SetReviewChange(fn func(ctx context.Context, taskID int64) error) {
+	p.reviewChange = fn
+}
+
+// SetReviewThreshold sets the changed-line count at or above which prove_goal
+// requires a passing reviewer run. 0 disables the gate.
+func (p *Planner) SetReviewThreshold(n int) { p.reviewThreshold = n }
 
 // renderPlannerTodos formats the persistent planning todo for injection into the
 // wake-up prompt (empty when there are no todos yet — first wake-up). Todo text
@@ -664,8 +676,10 @@ func (p *Planner) planOnce(ctx context.Context, taskID int64, as *db.AssetStore,
 	// Asset coverage is a pentest acceptance concept; a code planner judges an
 	// approved spec and verification runs, so it gets no coverage ledger/overview.
 	tsx.SetCoverageEnabled(!IsCodePlannerKey(p.AgentKey()) && coverageOn(as, taskID))
-	tsx.killWork = p.killWork   // enable kill_work tool (nil = unavailable)
-	tsx.steerWork = p.steerWork // enable steer_work tool (nil = unavailable)
+	tsx.killWork = p.killWork         // enable kill_work tool (nil = unavailable)
+	tsx.steerWork = p.steerWork       // enable steer_work tool (nil = unavailable)
+	tsx.reviewChange = p.reviewChange // reviewer gate in prove_goal (nil = off)
+	tsx.reviewThreshold = p.reviewThreshold
 	if origin, _ := ts.OriginFactID(); origin > 0 {
 		tsx.SetOwnerNode(origin) // planner-side anchors default to the task root (origin fact)
 	}

@@ -185,6 +185,13 @@ type ToolSet struct {
 	// intent id (engine callback, wired by the planner): the worker injects it before
 	// its next tool call and re-plans, without being killed. nil = tool unavailable.
 	steerWork func(intentID int64, msg string) error
+	// reviewChange, if set, runs (or reuses) the thresholded reviewer for the
+	// task's current diff (ANV-045). prove_goal calls it before judging runs; nil
+	// leaves the reviewer gate dependent on existing reviewer rows only.
+	reviewChange func(ctx context.Context, taskID int64) error
+	// reviewThreshold is the changed-line count at or above which a passing
+	// reviewer run is required. 0 disables the reviewer gate.
+	reviewThreshold int
 	// enrich, if set, receives async auto-completion triggers (DNS resolve for a
 	// domain, HTTP probe for a site). nil = no engine enrichment.
 	enrich EnrichTrigger
@@ -833,6 +840,30 @@ func (t *ToolSet) graphOverviewDataFor(ctx context.Context, planning bool) map[s
 			}
 			if co, err := t.pg.CheckoutByTask(ctx, strconv.FormatInt(t.taskID, 10)); err == nil && co != nil {
 				out["checkout"] = map[string]any{"branch": co.Branch, "head_sha": co.HeadSHA, "status": co.Status}
+			}
+			// The newest verification runs, so the planner can see a failed
+			// reviewer verdict (kind=manual, target=reviewer, note in summary) and
+			// dispatch the fix instead of calling prove_goal again.
+			if runs, err := t.pg.ListVerificationRuns(ctx, t.taskID); err == nil {
+				const verificationRunPrefetch = 20
+				if len(runs) > verificationRunPrefetch {
+					runs = runs[len(runs)-verificationRunPrefetch:]
+				}
+				vs := make([]map[string]any, 0, len(runs))
+				for _, r := range runs {
+					var summary map[string]any
+					_ = json.Unmarshal(r.Summary, &summary)
+					note, _ := summary["note"].(string)
+					vs = append(vs, map[string]any{
+						"id":           r.ID,
+						"kind":         r.Kind,
+						"criterion_id": r.CriterionID,
+						"status":       r.Status,
+						"head_sha":     r.HeadSHA,
+						"note":         note,
+					})
+				}
+				out["verification_runs"] = vs
 			}
 		}
 	}
