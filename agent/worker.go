@@ -11,15 +11,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/arbaz-wft/anvil/db"
-	"github.com/arbaz-wft/anvil/egress"
-	"github.com/arbaz-wft/anvil/intercept"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/Autumn-27/norma/transcript"
+	"github.com/arbaz-wft/anvil/db"
+	"github.com/arbaz-wft/anvil/egress"
+	"github.com/arbaz-wft/anvil/evidence"
+	"github.com/arbaz-wft/anvil/intercept"
 )
 
 // Worker is an LLM work agent (docs §4.4): it claims ONE intent, completes it
@@ -61,6 +62,9 @@ type WebSearchOpts struct {
 }
 
 type Worker struct {
+	agentKey        string          // agent identity: prompt/tools/toolset lane ("" = "worker")
+	pg              *db.DB          // code-domain verification store (nil = unavailable)
+	evidence        *evidence.Store // code-domain check logs (nil = not stored)
 	findingRecorder FindingRecorder
 	// triage is the advisory decision-model client for closed-list judgements,
 	// handed to the per-run ToolSet (see agent/triage.go). nil = off.
@@ -184,8 +188,34 @@ func (w *Worker) RunTimeout() time.Duration {
 const settleWrapUpPrompt = "You are about to be terminated because your budget is exhausted. Do not run any more commands/probes. Please, in order: (1) write back everything you have identified above but not yet written back, item by item — new assets with insert_assets, exploration conclusions/facts with record_fact, confirmed findings with report_finding; (2) **finally, in a single standalone sentence of plain text** summarize what you did and which key conclusions you reached (this sentence is shown as this run's result — be sure to output it)."
 
 func NewWorker(prov llm.Provider, model, workDir string, tx *transcript.Store, window, maxTurns int, extra ...actool.CoreTool) *Worker {
-	return &Worker{prov: prov, model: model, workDir: workDir, tx: tx, window: window, maxTurns: maxTurns, extraTools: extra}
+	return &Worker{agentKey: "worker", prov: prov, model: model, workDir: workDir, tx: tx, window: window, maxTurns: maxTurns, extraTools: extra}
 }
+
+// SetAgentKey selects the worker's identity: the prompt override slot, the
+// tool-augmentation/visibility key, the ToolSet write lane and the code-domain
+// tool policy (CodeWorkerKey). An empty key keeps "worker".
+func (w *Worker) SetAgentKey(key string) {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		key = "worker"
+	}
+	w.agentKey = key
+}
+
+// AgentKey returns the worker's effective agent key.
+func (w *Worker) AgentKey() string {
+	if w.agentKey == "" {
+		return "worker"
+	}
+	return w.agentKey
+}
+
+// SetDB wires the Postgres handle the code-domain worker tools read (run_checks,
+// record_verification). nil keeps them unavailable.
+func (w *Worker) SetDB(pg *db.DB) { w.pg = pg }
+
+// SetEvidenceStore wires the content-addressed store check logs are saved to.
+func (w *Worker) SetEvidenceStore(ev *evidence.Store) { w.evidence = ev }
 
 // defaultToolsExcept returns defaultTools(base) minus the named tools (by
 // CoreTool.Name()). Used to trim SDK default tools an agent shouldn't have.
@@ -465,18 +495,45 @@ func cachePrefixEnabled() bool {
 //
 // Custom DB prompts that reference {{.Now}} remain volatile inside staticPart.
 func workerSystemParts(proxyAddr, caCert, dataDir, runDir string) (staticPart, dynamicHead string) {
-	body := renderSystem("worker", workerDefaultTmpl, WorkerVars{ProxyAddr: proxyAddr, DataDir: dataDir, Now: nowStr()})
+	return workerSystemPartsFor("worker", proxyAddr, caCert, dataDir, runDir)
+}
+
+// workerSystemPartsFor is workerSystemParts for one agent key: the code-domain
+// worker renders its own seeded body (code_worker) while the pentest worker keeps
+// "worker". The code-owned tails are identical.
+func workerSystemPartsFor(agentKey, proxyAddr, caCert, dataDir, runDir string) (staticPart, dynamicHead string) {
+	body := renderSystem(agentKey, workerPromptDefault(agentKey), WorkerVars{ProxyAddr: proxyAddr, DataDir: dataDir, Now: nowStr()})
 	// caCert is present only when the recording MITM is on, which is exactly when
 	// the traffic_* tools are registered — so it gates the traffic-tool note.
 	// Optional finding guidance is added for every role after tool resolution.
 	staticPart = body + untrustedContentTail(body) + workerTrafficBlock(caCert != "")
-	dynamicHead = workerArtifactSpec(runDir) + noiseProfileBlock()
+	// The pentest artifact rule tells the agent to write scratch artifacts into its
+	// run directory. A code worker's run directory is the repository checkout, so
+	// applying it would turn scripts into repository changes; the code body's own
+	// discipline covers temporary files instead.
+	dynamicHead = noiseProfileBlock()
+	if !IsCodeWorkerKey(agentKey) {
+		dynamicHead = workerArtifactSpec(runDir) + dynamicHead
+	}
 	return staticPart, dynamicHead
 }
 
 func workerSystem(proxyAddr, caCert, dataDir, runDir string) string {
-	staticPart, dynamicHead := workerSystemParts(proxyAddr, caCert, dataDir, runDir)
+	return workerSystemFor("worker", proxyAddr, caCert, dataDir, runDir)
+}
+
+// workerSystemFor is workerSystem for one agent key.
+func workerSystemFor(agentKey, proxyAddr, caCert, dataDir, runDir string) string {
+	staticPart, dynamicHead := workerSystemPartsFor(agentKey, proxyAddr, caCert, dataDir, runDir)
 	return staticPart + dynamicHead
+}
+
+// workerPromptDefault is the in-code fallback body for a worker key.
+func workerPromptDefault(agentKey string) string {
+	if IsCodeWorkerKey(agentKey) {
+		return codeWorkerDefaultTmpl
+	}
+	return workerDefaultTmpl
 }
 
 // assembleWorkerSystem builds the worker's SystemPrompt segments and
@@ -622,7 +679,18 @@ func (w *Worker) ExecuteWithMessage(ctx context.Context, name string, taskID int
 }
 
 func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.AssetStore, ts *db.ExplorationStore, intent *db.Node, hooks harness.HookRunner, emit func(db.Activity), enr EnrichTrigger, notifyFinding func(int64, string), requestID, message string) (harness.TerminalReason, WriteCounts, error) {
-	tsx := NewToolSet(ts, name)
+	agentKey := w.AgentKey()
+	codeDomain := IsCodeWorkerKey(agentKey)
+	// The ToolSet lane tags written nodes' provenance. The pentest path keeps the
+	// per-instance worker name (e.g. work#2) so attribution is unchanged; a code
+	// run writes under its agent key.
+	toolLane := name
+	if codeDomain {
+		toolLane = agentKey
+	}
+	tsx := NewToolSet(ts, toolLane)
+	tsx.SetDB(w.pg)
+	tsx.SetEvidenceStore(w.evidence)
 	tsx.SetFindingRecorder(w.findingRecorder)
 	tsx.SetTriageClient(w.triage)
 	tsx.SetTaskID(taskID)
@@ -642,12 +710,20 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// base = built-in worker tools ∪ host tools (traffic) ∪ default tools (incl. Bash);
 	// then augment with the agent's visible skills/MCP. During the SDK settlement
 	// phase, Bash is hidden via Settlement.DisabledTools (no local gating needed).
-	base := append(tsx.DropUnconfiguredGhidraTools(tsx.DropCoverageTools(tsx.WorkerTools())), w.extraTools...)
-	// The worker deliberately gets no MultiEdit/Glob/Grep: precise file edits use Edit,
-	// searching goes through Bash(grep/find) — narrowing the tool surface and reducing
-	// low-value calls. The rest of the SDK default tools (Read/Write/Edit/LS/Bash/Sleep)
-	// are kept as usual.
-	base = append(base, defaultToolsExcept(w.workDir, "MultiEdit", "Glob", "Grep")...)
+	// A code-domain worker gets the narrow code allowlist (plus run_checks /
+	// record_verification) and the full file/Bash set: it edits the checkout and
+	// proves the change with the repository's own commands.
+	var base []actool.CoreTool
+	if codeDomain {
+		base = append(tsx.CodeWorkerTools(), defaultTools(w.workDir)...)
+	} else {
+		base = append(tsx.DropUnconfiguredGhidraTools(tsx.DropCoverageTools(tsx.WorkerTools())), w.extraTools...)
+		// The worker deliberately gets no MultiEdit/Glob/Grep: precise file edits use Edit,
+		// searching goes through Bash(grep/find) — narrowing the tool surface and reducing
+		// low-value calls. The rest of the SDK default tools (Read/Write/Edit/LS/Bash/Sleep)
+		// are kept as usual.
+		base = append(base, defaultToolsExcept(w.workDir, "MultiEdit", "Glob", "Grep")...)
+	}
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), IntentID: intent.ID})
 	// Worker-only loop guards: the failure-loop guard pauses the intent for
 	// operator input after three identical deterministic tool failures (#894);
@@ -660,7 +736,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 			return RecordGateConstantFact(ts, intent.ID, gRec)
 		},
 	})
-	tools, def, cleanup := AugmentTools(WithToolQuery(ctx, nodeSummary(intent)), "worker", base)
+	tools, def, cleanup := AugmentTools(WithToolQuery(ctx, nodeSummary(intent)), agentKey, base)
 	defer cleanup()
 
 	// The intent is the worker's [sole duty, an invariant across the whole run] → it
@@ -675,9 +751,19 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// producer with no single mandate; the worker has one. Only the [global situation
 	// overview] stays in the launch user message — it is degradable and tolerates
 	// staleness, so compacting it away is harmless.
-	// This intent's dedicated work dir <workDir>/tasks/<taskID>/i<intentID> is created
-	// by the engine first.
-	runDir := ensureRunDir(w.workDir, taskID, intent.ID)
+	// This intent's dedicated work dir <workDir>/tasks/<taskID>/i<intentID> is
+	// created by the engine first. A code-domain worker works in the task checkout
+	// <workDir>/tasks/<taskID> itself (the runner mounts it at /workspace), creates
+	// no per-run leaf inside it, and spills oversized tool output outside it, so
+	// the repository stays clean.
+	var runDir, toolOut string
+	if codeDomain {
+		runDir = codeTaskRoot(w.workDir, taskID)
+		toolOut = codeToolOutputDir(w.workDir, taskID)
+	} else {
+		runDir = ensureRunDir(w.workDir, taskID, intent.ID)
+		toolOut = TaskToolOutputDir(w.workDir, taskID, runDir)
+	}
 	// The run-wide intent is not the current tool action. Do not forward it or
 	// inherit a parent run's background into the action reviewer.
 	ctx = intercept.WithReviewContext(ctx, runDir, intercept.ReviewBackground{})
@@ -691,7 +777,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 			overview += brief
 		}
 	}
-	staticPart, dynamicTail := workerSystemParts(w.proxyAddr, w.proxyCACert, w.workDir, runDir)
+	staticPart, dynamicTail := workerSystemPartsFor(agentKey, w.proxyAddr, w.proxyCACert, w.workDir, runDir)
 	dynamicTail += frameLessonsBlock(w.lessonsBlock)
 	if w.wantConstraints() {
 		dynamicTail += constraintBlock(ts) // inject the operation constraints (if any) into the system prompt; the worker strictly obeys them during execution
@@ -734,9 +820,9 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		effBudget = seedCap
 	}
 	maxDur, clamped := clampMaxDuration(tc.DeadlineUnix, effBudget)
-	settle := wrapupSettlement("worker", []string{"Bash"})
+	settle := wrapupSettlement(agentKey, []string{"Bash"})
 	if tc.DeadlineUnix > 0 {
-		settle = wrapupSettlementForTask("worker", []string{"Bash"}, clamped)
+		settle = wrapupSettlementForTask(agentKey, []string{"Bash"}, clamped)
 	}
 	opts := agentcore.Options{
 		Provider:        w.prov,
@@ -781,7 +867,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		// large tool output spills to a file with a head + pointer (SDK tool.Capture);
 		// full output preserved on disk, in cmd-output/ or in the task's spill
 		// directory (spill.go). The truncation cap uses the SDK default (30000 chars).
-		ToolOutputDir: TaskToolOutputDir(w.workDir, taskID, runDir),
+		ToolOutputDir: toolOut,
 		Compaction:    compactionConfig(w.compactionWindow()), // long tool-heavy runs stay within the window
 		Todos:         actool.NewTodoStore(),                  // session-level scratch todos (TodoWrite), pure planning, discarded on exit
 		NonStreaming:  w.nonStreaming(),                       // when this profile selects non-streaming, use Provider.Complete

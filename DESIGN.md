@@ -368,7 +368,7 @@ ANVIL ships with the default flipped to `code` for new tasks (config `ANVIL_DEFA
 | `record_verification` | – | – | ✓ | ✓ | new |
 | `request_clarification` | ✓ | – | – | – | new |
 | `write_spec` | ✓ | – | – | – | new |
-| `add_intent` / `record_fact` / `prove_goal` | – | ✓ | ✓ | – | yes, code-aware |
+| `add_intent` (with `file_scope`, `criterion_ids`) / `record_fact` / `prove_goal` | – | ✓ | ✓ | – | yes, code-aware |
 | `spawn_fix_intent` | – | ✓ | – | ✓ | new |
 | `open_change_set` | – | ✓ | – | – | new |
 | `report_defect` | – | ✓ | – | ✓ | new |
@@ -422,6 +422,14 @@ It fails if a criterion has no passing run of an appropriate kind.
 ```
 
 When `blocking=true`, the intake turn ends and the task does not start until the user answers.
+
+### 8.3 Code loop contract
+
+- Code agents use `code_goals`, `code_planner`, `code_worker`; the pentest keys stay unchanged.
+- Planner and worker run with the task checkout (`<data>/tasks/<taskID>`) as their file-tool working root, not the `main`/`i<n>` artifact subdirectories.
+- `add_intent` carries a `file_scope` (globs) and `criterion_ids` (spec acceptance ids). The intent guard refuses overlapping file scopes for open/running intents of the same task.
+- `run_checks` writes one verification run per configured check; `record_verification` defaults the criterion from the owning intent when the argument is omitted, and a multi-criterion assignment creates one sibling run per criterion.
+- `prove_goal` for a code task needs no evidence node: the verification policy decides. The pentest evidence rules are untouched.
 
 ---
 

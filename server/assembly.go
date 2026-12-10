@@ -10,12 +10,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Autumn-27/norma/skill"
+	actool "github.com/Autumn-27/norma/tool"
 	"github.com/arbaz-wft/anvil/agent"
 	"github.com/arbaz-wft/anvil/db"
 	"github.com/arbaz-wft/anvil/intercept"
 	"github.com/arbaz-wft/anvil/traffic"
-	"github.com/Autumn-27/norma/skill"
-	actool "github.com/Autumn-27/norma/tool"
 )
 
 // mcpUntrustedNote is appended to every MCP tool description: a one-line
@@ -317,6 +317,14 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 		for _, t := range rows {
 			byKey[t.Key] = t
 		}
+		// The code pack's lanes share the base role's tool bindings: tool rows are
+		// seeded for planner/worker, so a code_planner/code_worker run resolves
+		// against its role too. CodeToolBindingAllowed carries the explicit
+		// exceptions (a code worker's list_facts is planner-bound by default).
+		roleKey := agent.ToolBindingKey(agentKey)
+		boundTo := func(agents []string) bool {
+			return contains(agents, agentKey) || contains(agents, roleKey)
+		}
 		runInfo := agent.RunInfoFrom(ctx)
 		resolve := func(t actool.CoreTool, row *db.Tool) actool.CoreTool {
 			var schema map[string]any
@@ -333,7 +341,7 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 				out = append(out, t)
 				continue
 			}
-			if !row.Enabled || !contains(row.Agents, agentKey) {
+			if !row.Enabled || (!boundTo(row.Agents) && !agent.CodeToolBindingAllowed(agentKey, t.Name())) {
 				continue // disabled globally or not bound to this agent → drop
 			}
 			out = append(out, resolve(t, row))
@@ -343,13 +351,15 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 		// and therefore never includes ToolSet-backed domain tools. Per-task instances
 		// in the base always win: inList is built from the original incoming list so a
 		// worker's own upsert_asset is never shadowed by the server-level registry copy.
-		if len(domainReg) > 0 {
+		// An explicit code-pack allowlist is complete: role-bound domain tools absent
+		// from the base must not be injected back into it.
+		if len(domainReg) > 0 && !agent.CodeAllowlistAgent(agentKey) {
 			inList := make(map[string]bool, len(tools))
 			for _, t := range tools {
 				inList[t.Name()] = true
 			}
 			for _, row := range rows {
-				if row.Kind == "shell" || !row.Enabled || !contains(row.Agents, agentKey) || inList[row.Key] {
+				if row.Kind == "shell" || !row.Enabled || !boundTo(row.Agents) || inList[row.Key] {
 					continue
 				}
 				inst, ok := domainReg[row.Key]
@@ -364,7 +374,7 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 		// installed. Collect the ones bound to this agent and append to Bash's description.
 		var shellHints []string
 		for _, row := range rows {
-			if row.Kind == "shell" && row.Enabled && contains(row.Agents, agentKey) {
+			if row.Kind == "shell" && row.Enabled && boundTo(row.Agents) {
 				shellHints = append(shellHints, "- "+row.Key+": "+row.Description)
 			}
 		}

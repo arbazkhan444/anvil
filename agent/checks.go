@@ -452,26 +452,34 @@ func (t *ToolSet) runChecksTool() actool.CoreTool {
 
 // --- record_verification ---
 
-// recordVerificationTool links executed runs to one acceptance criterion of the
-// approved spec. Only the criterion id and run ids are trusted; the proof gate
-// (proof_code.go) independently re-reads the stored runs when judging a goal.
+// recordVerificationTool links executed runs to acceptance criteria of the
+// approved spec. The criteria come from criterion_id / criterion_ids, or from
+// the worker's owning intent when neither is given. Only the criterion ids and
+// run ids are trusted; the proof gate (proof_code.go) independently re-reads the
+// stored runs when judging a goal.
 func (t *ToolSet) recordVerificationTool() actool.CoreTool {
 	return writeTool("record_verification",
-		"Link verification runs (the ids run_checks returned) to one acceptance criterion of the task's approved spec. The criterion must exist in the approved spec and every run must belong to this task. A criterion is only proven by a passing run of a non-manual kind, so link the run that actually exercises the criterion.",
+		"Link verification runs (the ids run_checks returned) to acceptance criteria of the task's approved spec. criterion_id names one criterion; criterion_ids names several and links the runs to each. With neither, the criterion ids are read from the worker's owning intent payload (criterion_ids). Every id must exist in the approved spec and every run must belong to this task. A criterion is only proven by a passing run of a non-manual kind, so link the run that actually exercises it.",
 		obj(map[string]any{
-			"criterion_id": str("acceptance criterion id from the approved spec (e.g. ac-1)"),
+			"criterion_id": str("optional: one acceptance criterion id from the approved spec (e.g. ac-1)"),
+			"criterion_ids": map[string]any{
+				"type":        "array",
+				"items":       map[string]any{"type": "string"},
+				"description": "optional: several acceptance criteria to link the runs to (defaults to the owning intent's criterion_ids)",
+			},
 			"run_ids": map[string]any{
 				"type":        "array",
 				"items":       map[string]any{"type": "integer"},
-				"description": "verification run ids returned by run_checks to link to this criterion",
+				"description": "verification run ids returned by run_checks to link to each criterion",
 			},
 			"note": str("optional note describing what these runs prove"),
-		}, "criterion_id"),
+		}),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
-				CriterionID string            `json:"criterion_id"`
-				RunIDs      []json.RawMessage `json:"run_ids"`
-				Note        string            `json:"note"`
+				CriterionID  string            `json:"criterion_id"`
+				CriterionIDs []string          `json:"criterion_ids"`
+				RunIDs       []json.RawMessage `json:"run_ids"`
+				Note         string            `json:"note"`
 			}
 			if err := json.Unmarshal(in, &a); err != nil {
 				return actool.Errorf("invalid input: " + err.Error()), nil
@@ -482,32 +490,34 @@ func (t *ToolSet) recordVerificationTool() actool.CoreTool {
 			if t.taskID <= 0 {
 				return actool.Errorf("record_verification requires a task context (no task id is set for this run)"), nil
 			}
-			criterionID := strings.TrimSpace(a.CriterionID)
-			if criterionID == "" {
-				return actool.Errorf("criterion_id is required"), nil
+			criteria, err := t.recordCriterionIDs(a.CriterionID, a.CriterionIDs)
+			if err != nil {
+				return actool.Errorf("record_verification: " + err.Error()), nil
+			}
+			if len(criteria) == 0 {
+				return actool.Errorf("criterion_id is required (or the worker's owning intent must name criterion_ids)"), nil
 			}
 			spec, err := t.pg.SpecByTask(ctx, t.taskID)
 			if err != nil {
 				return actool.Errorf("record_verification: load spec: " + err.Error()), nil
 			}
 			if spec == nil {
-				return actool.Errorf(fmt.Sprintf("record_verification refused: task %d has no spec, so criterion %q cannot be verified", t.taskID, criterionID)), nil
+				return actool.Errorf(fmt.Sprintf("record_verification refused: task %d has no spec, so criterion %q cannot be verified", t.taskID, strings.Join(criteria, ", "))), nil
 			}
 			if spec.Status != "approved" {
 				return actool.Errorf(fmt.Sprintf("record_verification refused: the task's spec is %q, not approved; an approved spec is the verification contract. Approve the spec first.", spec.Status)), nil
 			}
-			found := false
+			knownCriteria := make(map[string]bool, len(spec.Acceptance))
 			for _, c := range spec.Acceptance {
-				if c.ID == criterionID {
-					found = true
-					break
+				knownCriteria[c.ID] = true
+			}
+			for _, id := range criteria {
+				if !knownCriteria[id] {
+					return actool.Errorf(fmt.Sprintf("record_verification refused: criterion %q does not exist in the approved spec (criteria: %s)", id, specCriterionIDs(spec.Acceptance))), nil
 				}
 			}
-			if !found {
-				return actool.Errorf(fmt.Sprintf("record_verification refused: criterion %q does not exist in the approved spec (criteria: %s)", criterionID, specCriterionIDs(spec.Acceptance))), nil
-			}
 			if len(a.RunIDs) == 0 {
-				return jsonResult(map[string]any{"criterion_id": criterionID, "assigned": 0, "note": a.Note})
+				return jsonResult(recordVerificationResult(criteria, 0, a.Note))
 			}
 			runs, err := t.pg.ListVerificationRuns(ctx, t.taskID)
 			if err != nil {
@@ -533,12 +543,165 @@ func (t *ToolSet) recordVerificationTool() actool.CoreTool {
 				seen[id] = true
 				ids = append(ids, id)
 			}
-			assigned, err := t.pg.AssignVerificationCriterion(ctx, t.taskID, ids, criterionID)
+			assigned, err := t.assignVerificationRuns(ctx, ids, runs, criteria)
 			if err != nil {
 				return actool.Errorf("record_verification: assign criterion: " + err.Error()), nil
 			}
-			return jsonResult(map[string]any{"criterion_id": criterionID, "assigned": assigned, "note": a.Note})
+			return jsonResult(recordVerificationResult(criteria, assigned, a.Note))
 		})
+}
+
+// recordCriterionIDs resolves the criteria a record_verification call targets.
+// Explicit arguments win; otherwise the worker's owning intent names them (a
+// code work item carries the acceptance criteria it is responsible for). Order
+// is preserved and duplicates collapse so a run is never linked twice.
+func (t *ToolSet) recordCriterionIDs(single string, many []string) ([]string, error) {
+	raw := make([]string, 0, 1+len(many))
+	if id := strings.TrimSpace(single); id != "" {
+		raw = append(raw, id)
+	}
+	for _, id := range many {
+		if id = strings.TrimSpace(id); id != "" {
+			raw = append(raw, id)
+		}
+	}
+	if len(raw) == 0 {
+		ids, err := t.intentCriterionIDs()
+		if err != nil {
+			return nil, err
+		}
+		raw = ids
+	}
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	for _, id := range raw {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out, nil
+}
+
+// intentCriterionIDs reads the owning intent's criterion_ids payload. A missing
+// graph, a non-intent owner, or an intent without the field means no criteria.
+func (t *ToolSet) intentCriterionIDs() ([]string, error) {
+	if t.ts == nil || t.ownerNode <= 0 {
+		return nil, nil
+	}
+	n, err := t.ts.GetNode(t.ownerNode)
+	if err != nil {
+		return nil, fmt.Errorf("load owning intent %d: %w", t.ownerNode, err)
+	}
+	if n == nil || n.Kind != db.KindIntent || len(n.Payload) == 0 {
+		return nil, nil
+	}
+	var p struct {
+		CriterionIDs []string `json:"criterion_ids"`
+	}
+	if err := json.Unmarshal(n.Payload, &p); err != nil {
+		return nil, fmt.Errorf("owning intent %d payload: %w", n.ID, err)
+	}
+	out := make([]string, 0, len(p.CriterionIDs))
+	for _, id := range p.CriterionIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+// assignVerificationRuns links every run id to every target criterion. The
+// schema stores one criterion id per run row, so a second criterion for the same
+// execution is recorded as a sibling row carrying the same result and evidence:
+// the proof gate, the API and the Checks tab all read one row per criterion and
+// would otherwise lose coverage. Rows already linked to a criterion are skipped,
+// so repeating a call cannot stack duplicates.
+func (t *ToolSet) assignVerificationRuns(ctx context.Context, runIDs []int64, runs []db.VerificationRun, criteria []string) (int, error) {
+	byID := make(map[int64]db.VerificationRun, len(runs))
+	for _, r := range runs {
+		byID[r.ID] = r
+	}
+	existing := runs
+	assigned := 0
+	claimed := make(map[int64]bool, len(runIDs))
+	for _, criterion := range criteria {
+		direct := make([]int64, 0, len(runIDs))
+		for _, id := range runIDs {
+			run, ok := byID[id]
+			if !ok {
+				continue // validated by the caller
+			}
+			if run.CriterionID == criterion || hasEquivalentVerificationRun(existing, run, criterion) {
+				continue
+			}
+			if !claimed[id] && run.CriterionID == "" {
+				direct = append(direct, id)
+				claimed[id] = true
+				continue
+			}
+			created, err := t.pg.CreateVerificationRun(ctx, db.NewVerificationRun{
+				TaskID:      t.taskID,
+				IntentID:    run.IntentID,
+				CriterionID: criterion,
+				Kind:        run.Kind,
+				Target:      run.Target,
+				Command:     run.Command,
+				Status:      run.Status,
+				ExitCode:    run.ExitCode,
+				DurationMS:  run.DurationMS,
+				Summary:     run.Summary,
+				EvidenceID:  run.EvidenceID,
+				HeadSHA:     run.HeadSHA,
+			})
+			if err != nil {
+				return assigned, err
+			}
+			existing = append(existing, *created)
+			assigned++
+		}
+		if len(direct) > 0 {
+			n, err := t.pg.AssignVerificationCriterion(ctx, t.taskID, direct, criterion)
+			if err != nil {
+				return assigned, err
+			}
+			assigned += n
+		}
+	}
+	return assigned, nil
+}
+
+// hasEquivalentVerificationRun reports whether a run with the same result
+// already carries criterion, so a repeated record_verification adds no row.
+func hasEquivalentVerificationRun(runs []db.VerificationRun, src db.VerificationRun, criterion string) bool {
+	for _, r := range runs {
+		if r.CriterionID != criterion || r.Kind != src.Kind || r.Command != src.Command ||
+			r.Status != src.Status || r.HeadSHA != src.HeadSHA || r.DurationMS != src.DurationMS {
+			continue
+		}
+		if (r.EvidenceID == nil) != (src.EvidenceID == nil) {
+			continue
+		}
+		if r.EvidenceID != nil && *r.EvidenceID != *src.EvidenceID {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func recordVerificationResult(criteria []string, assigned int, note string) map[string]any {
+	out := map[string]any{
+		"criterion_id":  "",
+		"criterion_ids": criteria,
+		"assigned":      assigned,
+		"note":          note,
+	}
+	if len(criteria) == 1 {
+		out["criterion_id"] = criteria[0]
+	}
+	return out
 }
 
 func specCriterionIDs(criteria []db.AcceptanceCriterion) string {

@@ -27,6 +27,7 @@ var wantPublicRoutes = []string{
 	"POST /api/auth/logout",
 	"GET /api/health",
 	"GET /api/ready",
+	"GET /api/product",
 }
 
 // Every API route is registered with a permission, and the public ones are

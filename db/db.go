@@ -286,6 +286,7 @@ var builtinAgents = []builtinAgent{
 	// edit; the worker implements one planned item with shell access; review and
 	// reporting turn the result into evidence a human can accept or reject.
 	{"code_intake", "Code Intake", "assistant", "Turns a request into an approved specification: scope, testable acceptance criteria, and the files the change will touch; asks before any work starts.", nil, false, intp(1200)},
+	{"code_goals", "Code Goals", "goals", "Decomposes a coding task's goal into a few final deliverables that the approved specification and the repository's checks can prove.", nil, false, intp(1200)},
 	{"code_planner", "Code Planner", "planner", "Decomposes an approved specification into ordered work items with disjoint file scopes and the checks that prove each one.", nil, false, intp(1200)},
 	{"code_worker", "Code Worker", "worker", "Executes one work item, edits only inside its file scope, and runs the repository's own checks to record evidence.", nil, true, intp(3600)},
 	{"code_reviewer", "Code Reviewer", "assistant", "Reviews a change set and its checks against the specification; rejects weak proof and scope creep with concrete fix items.", nil, false, intp(1800)},

@@ -816,6 +816,26 @@ func (t *ToolSet) graphOverviewDataFor(ctx context.Context, planning bool) map[s
 		out["task_credentials"] = creds
 		out["task_credentials_note"] = "test accounts for this task; use the matching entry for authenticated testing instead of registering a new account; entries with an empty password mean you must register that account first (strong unique password) and record it via save_task_credential; ALWAYS record accounts you register via save_task_credential"
 	}
+	// Code domain: the approved spec is the contract. Without it in the planner's
+	// situation the model cannot name criterion ids on intents, and prove_goal can
+	// never see criteria coverage. The checkout head is folded in for the same
+	// reason: a check is only valid for the code it ran against.
+	if t.pg != nil && t.taskID > 0 {
+		if domain, err := t.pg.TaskDomain(ctx, t.taskID); err == nil && domain == "code" {
+			if spec, err := t.pg.SpecByTask(ctx, t.taskID); err == nil && spec != nil {
+				out["spec"] = map[string]any{
+					"status":     spec.Status,
+					"problem":    spec.Problem,
+					"scope":      spec.Scope,
+					"acceptance": spec.Acceptance,
+					"touch_list": spec.TouchList,
+				}
+			}
+			if co, err := t.pg.CheckoutByTask(ctx, strconv.FormatInt(t.taskID, 10)); err == nil && co != nil {
+				out["checkout"] = map[string]any{"branch": co.Branch, "head_sha": co.HeadSHA, "status": co.Status}
+			}
+		}
+	}
 	return out
 }
 
@@ -1379,6 +1399,122 @@ type intentItem struct {
 	Gains        []json.RawMessage `json:"gains"`
 	Consumes     []json.RawMessage `json:"consumes"`
 	WaitForLease bool              `json:"wait_for_lease,omitempty"`
+	// FileScope (code tasks) lists repository-relative paths or globs this intent
+	// will touch; CriterionIDs names the approved spec criteria its checks satisfy.
+	FileScope    []string `json:"file_scope,omitempty"`
+	CriterionIDs []string `json:"criterion_ids,omitempty"`
+}
+
+// normalizeFileScopes trims and drops empty file scopes, returning nil when none
+// remain. A malformed (non-glob) entry is kept as written: the overlap check
+// reduces it to its literal prefix.
+func normalizeFileScopes(scopes []string) []string {
+	var out []string
+	for _, s := range scopes {
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// normalizeCriterionIDs trims the approved-spec criterion ids an intent's checks
+// will satisfy and refuses a blank id, so an unusable link is never stored.
+func normalizeCriterionIDs(ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return nil, fmt.Errorf("criterion_ids must not contain an empty id")
+		}
+		out = append(out, id)
+	}
+	return out, nil
+}
+
+// scopeLiteralPrefix reduces a file scope (a path or glob) to the literal text
+// before its first wildcard, minus a trailing slash: "a/b/*.go" → "a/b",
+// a plain "a/b" stays "a/b". A glob with no literal text (e.g. "*") yields "".
+func scopeLiteralPrefix(scope string) string {
+	scope = strings.TrimSpace(scope)
+	if i := strings.IndexAny(scope, "*?["); i >= 0 {
+		scope = scope[:i]
+	}
+	return strings.TrimSuffix(scope, "/")
+}
+
+// pathScopePrefix reports whether parent is a path-prefix of child: equal, or
+// child continues parent at a path-component boundary ("a/b" prefix of "a/b/c").
+// "" is the prefix of a glob that reached everything.
+func pathScopePrefix(parent, child string) bool {
+	if parent == "" {
+		return true
+	}
+	if child == parent {
+		return true
+	}
+	if !strings.HasPrefix(child, parent) {
+		return false
+	}
+	return strings.HasSuffix(parent, "/") || child[len(parent)] == '/'
+}
+
+// fileScopeOverlap reports whether two scopes can touch overlapping files. Each
+// is reduced to its literal prefix; the scopes overlap when one prefix is a
+// path-prefix of the other. An empty scope never overlaps anything.
+func fileScopeOverlap(a, b string) bool {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	if a == "" || b == "" {
+		return false
+	}
+	pa, pb := scopeLiteralPrefix(a), scopeLiteralPrefix(b)
+	return pathScopePrefix(pa, pb) || pathScopePrefix(pb, pa)
+}
+
+// conflictingFileScope returns the first (new scope, in-flight scope) pair that
+// overlaps, in input order, so the refusal names a concrete conflict.
+func conflictingFileScope(scopes, inFlight []string) (scope, existing string, ok bool) {
+	for _, s := range scopes {
+		if strings.TrimSpace(s) == "" {
+			continue
+		}
+		for _, f := range inFlight {
+			if strings.TrimSpace(f) == "" {
+				continue
+			}
+			if fileScopeOverlap(s, f) {
+				return s, f, true
+			}
+		}
+	}
+	return "", "", false
+}
+
+// checkFileScopeConflict refuses a new code-domain intent whose file scope
+// overlaps an intent of the same task that is still open or running (ANV-044).
+// Only code tasks are guarded: when the task domain cannot be read (no DB
+// handle in tests / legacy wiring) the check still runs if the caller supplied
+// a scope, and pentest behavior is never changed for a known pentest task.
+func (t *ToolSet) checkFileScopeConflict(scope []string) error {
+	if len(scope) == 0 || t.ts == nil {
+		return nil
+	}
+	if t.pg != nil && t.taskID > 0 {
+		if domain, err := t.pg.TaskDomain(context.Background(), t.taskID); err == nil && domain != "code" {
+			return nil
+		}
+	}
+	inFlight, err := t.ts.FileScopesInFlight(context.Background())
+	if err != nil {
+		return fmt.Errorf("file scope check failed: %w", err)
+	}
+	if s, existing, ok := conflictingFileScope(scope, inFlight); ok {
+		return fmt.Errorf("file_scope %q overlaps %q, which an intent of this task already has open or running; wait for that intent to finish or narrow this intent's scope", s, existing)
+	}
+	return nil
 }
 
 // addOneIntent creates one intent node, links its upstream lineage, and returns the id.
@@ -1403,6 +1539,17 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	}
 	capWarn, err := t.checkIntentCapabilities(it)
 	if err != nil {
+		return 0, err
+	}
+	// Code tasks: refuse a scope that overlaps work already in flight, and keep
+	// the criterion links the worker's checks will satisfy. Both are stored on
+	// the intent payload; pentest intents carry neither.
+	fileScope := normalizeFileScopes(it.FileScope)
+	criterionIDs, err := normalizeCriterionIDs(it.CriterionIDs)
+	if err != nil {
+		return 0, err
+	}
+	if err := t.checkFileScopeConflict(fileScope); err != nil {
 		return 0, err
 	}
 	// Validate anchors first (before creating the node, so a bad anchor leaves no orphan intent).
@@ -1443,6 +1590,12 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	}
 	if len(anchors) > 0 {
 		payload["asset_ids"] = anchors
+	}
+	if len(fileScope) > 0 {
+		payload["file_scope"] = fileScope
+	}
+	if len(criterionIDs) > 0 {
+		payload["criterion_ids"] = criterionIDs
 	}
 	if len(it.Gains) > 0 {
 		payload["gains"] = it.Gains
@@ -1490,6 +1643,8 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 			"not_before":     str("Optional RFC3339 time; do not execute this intent before it is due."),
 			"parent_ids":     map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "upstream anchor ids (optional, 0/1/many): which [confirmed fact/finding] nodes this direction is synthesized from. **Only existing fact/finding node ids may be passed — not intents/goals/hints** — an intent must anchor on confirmed knowledge, finding-driven rather than planned out of thin air. Pass several when multiple facts jointly produce one new intent; leave empty for a top-level brand-new recon direction (it is automatically attached to the task's origin fact)."},
 			"priority":       intp("priority 0-10, default 5"),
+			"file_scope":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "code tasks only: repository-relative paths or globs this direction will touch (a glob counts by the literal text before its first *?[). Refused when it overlaps an intent of this task that is still open or running; narrow the scope or wait for that work to finish."},
+			"criterion_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "code tasks only: ids of the approved spec acceptance criteria this direction's checks will satisfy (e.g. ac-1)."},
 			"hypothesis_id":  idp("optional: hypothesis node id this intent tests"),
 			"new_evidence":   str("required when reopening a closed hypothesis"),
 			"reopen_reason":  str("required when reopening a closed hypothesis"),
@@ -1611,9 +1766,9 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 	return t.writeExpTool("prove_goal", "Call when you judge that a finding/fact proves a goal met: links the evidence node to the goal node and marks the goal met. Evidence must belong to this task (facts or findings from linked tasks cannot close this task's goals). A finding closes a goal ONLY when it has at least one server-verified bound traffic_ref whose host matches the finding's asset (recomputed from current bindings, so a later bind_finding_traffic counts); an unbound finding stays recorded and visible but cannot close a goal. Non-HTTP goals (TCP, DNS, cloud without packets) can close with an observed task-scoped tool_output fact tied to a recorded tool_result activity in this task, or an observed operator_input fact that quotes a human message in this task. Facts with missing, unverified, or legacy provenance fail closed. A finding whose triage status is false_positive, duplicate, or ignored is refused. Any other evidence is refused and the goal stays open.",
 		obj(map[string]any{
 			"goal_id":     idp("goal node id"),
-			"evidence_id": idp("id of the finding/fact node that proves it"),
+			"evidence_id": idp("id of the finding/fact node that proves it; a code-domain task may omit it (its proof is the passing verification runs)"),
 			"reason":      str("why this evidence satisfies the goal"),
-		}, "goal_id", "evidence_id"),
+		}, "goal_id"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
 				GoalID     json.RawMessage `json:"goal_id"`
@@ -1622,26 +1777,30 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			}
 			_ = json.Unmarshal(in, &a)
 			goal, ev := pid(a.GoalID), pid(a.EvidenceID)
-			if goal == 0 || ev == 0 {
-				return actool.Errorf("goal_id and evidence_id are required"), nil
+			if goal == 0 {
+				return actool.Errorf("goal_id is required"), nil
 			}
 			goalNode, err := t.ts.GetNode(goal)
 			if err != nil || goalNode == nil || goalNode.Kind != db.KindGoal {
 				return actool.Errorf("goal_id must be a goal node of this task (related-task goals are read-only)"), nil
 			}
-			// Task-local only: evidence from a linked/source task must never close this task's goal.
-			evidenceNode, err := t.ts.GetNode(ev)
-			if err != nil || evidenceNode == nil || (evidenceNode.Kind != db.KindFact && evidenceNode.Kind != db.KindFinding) {
-				return actool.Errorf("evidence_id must be a fact/finding node of this task (evidence from linked tasks cannot close this task's goals)"), nil
-			}
 			// Code tasks judge goals by the verification proof gate (approved spec
 			// criteria, passing runs, checkout head) instead of the pentest traffic
-			// rules below. Only an explicitly domain=code task takes this branch, so
-			// every pentest task keeps its existing rules unchanged.
+			// rules below, so no evidence node is needed. Only an explicitly
+			// domain=code task takes this branch, so every pentest task keeps its
+			// existing rules unchanged.
 			if t.pg != nil && t.taskID > 0 {
 				if domain, err := t.pg.TaskDomain(ctx, t.taskID); err == nil && domain == "code" {
 					return t.proveCodeGoal(ctx, goal, ev, a.Reason)
 				}
+			}
+			if ev == 0 {
+				return actool.Errorf("goal_id and evidence_id are required"), nil
+			}
+			// Task-local only: evidence from a linked/source task must never close this task's goal.
+			evidenceNode, err := t.ts.GetNode(ev)
+			if err != nil || evidenceNode == nil || (evidenceNode.Kind != db.KindFact && evidenceNode.Kind != db.KindFinding) {
+				return actool.Errorf("evidence_id must be a fact/finding node of this task (evidence from linked tasks cannot close this task's goals)"), nil
 			}
 			// A fact proves a goal only when it was directly observed AND carries
 			// server-verified task-scoped provenance (#124, F5, #602): missing,

@@ -185,11 +185,18 @@ func WrapupTaskTimeoutTurnsOverride() func(agentKey string) (int, bool) {
 }
 
 var taskTimeoutWrapupDefaults = map[string]string{
-	"worker":  workerTaskTimeoutDefault,
-	"planner": plannerTaskTimeoutDefault,
+	"worker":       workerTaskTimeoutDefault,
+	"planner":      plannerTaskTimeoutDefault,
+	"code_planner": plannerTaskTimeoutDefault, // same final-judgement duty, domain-neutral wording
+	"code_worker":  codeWorkerTaskTimeoutDefault,
 }
 
 const workerTaskTimeoutDefault = "**The entire task has reached its timeout limit and is about to end** (not your run's budget — the whole engagement is out of time). This is the last chance: (1) write back [ALL] content you've identified but not yet persisted — new assets with insert_assets, exploration conclusions/facts with record_fact, confirmed findings with report_finding; (2) do not start any new commands/probes; (3) **finally, in a single standalone sentence of plain text** summarize your key conclusions on this intent."
+
+// codeWorkerTaskTimeoutDefault is the code-domain worker's task-timeout wrap-up:
+// same "leave nothing unpersisted" duty, but the work item's record is a fact and
+// the checkout's consistency, not pentest assets/findings.
+const codeWorkerTaskTimeoutDefault = "**The entire task has reached its timeout limit and is about to end** (not your run's budget). This is the last chance: (1) leave the checkout consistent and record what you completed as a fact with record_fact; (2) do not start any new edits, commands or checks; (3) finish with a single standalone sentence stating what changed and which checks passed."
 
 const plannerTaskTimeoutDefault = "**The entire task has reached its timeout limit and is about to end** (not this round — the whole task terminates). Based on the current [full] set of facts and findings, make the final goal judgment: for goals proven met by evidence, call prove_goal to mark met (don't miss any). **Do not generate any new intents** (any intent dispatched now won't be executed). Conclude once judged; no summary text needed."
 

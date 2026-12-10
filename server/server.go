@@ -1934,6 +1934,7 @@ type createTaskReq struct {
 	CategoryID           *int64   `json:"category_id,omitempty"`
 	Description          string   `json:"description"`
 	Goal                 string   `json:"goal"`
+	Domain               string   `json:"domain,omitempty"`          // workload pack: pentest (default) or code
 	LLMProfileID         *int64   `json:"llm_profile_id,omitempty"`  // the LLM profile to run this task on; omitted/null = use the active profile
 	LLMProfileIDs        []int64  `json:"llm_profile_ids,omitempty"` // ordered task-level profile chain; the first entry takes effect initially
 	SourceTaskIDs        []string `json:"source_task_ids,omitempty"` // direct, read-only inherited source tasks
@@ -1975,9 +1976,18 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	if err := goalGateCheck(req.Goal); err != nil {
-		writeErr(w, 400, err.Error())
+	req.Domain = strings.ToLower(strings.TrimSpace(req.Domain))
+	if req.Domain != "" && req.Domain != "code" && req.Domain != "pentest" {
+		writeErr(w, 400, "domain must be code or pentest")
 		return
+	}
+	// The goal gate asks for a network target; a code task's target is its repo
+	// checkout and its proof is recorded checks, so the pentest wording does not apply.
+	if req.Domain != "code" {
+		if err := goalGateCheck(req.Goal); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
 	}
 	if req.TimeoutSeconds < 0 {
 		req.TimeoutSeconds = 0
@@ -2017,7 +2027,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t, err := s.m.CreateTaskWithOptions(req.Description, req.Goal, db.TaskCreateOptions{
-		Name: strings.TrimSpace(req.Name), CategoryID: req.CategoryID,
+		Name: strings.TrimSpace(req.Name), CategoryID: req.CategoryID, Domain: req.Domain,
 		SourceTaskIDs: sourceIDs, CompanyIDs: req.CompanyIDs, LLMProfileIDs: req.LLMProfileIDs,
 		TimeoutSeconds: req.TimeoutSeconds, PlanHeartbeatSeconds: req.PlanHeartbeatSeconds, PlanQuietMode: req.PlanQuietMode,
 		CoverageEnabled: req.CoverageEnabled,

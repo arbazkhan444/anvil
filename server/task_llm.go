@@ -14,15 +14,16 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Autumn-27/norma/llm"
+	"github.com/Autumn-27/norma/transcript"
 	"github.com/arbaz-wft/anvil/agent"
 	"github.com/arbaz-wft/anvil/db"
 	"github.com/arbaz-wft/anvil/llmpool"
 	"github.com/arbaz-wft/anvil/llmrec"
-	"github.com/Autumn-27/norma/llm"
-	"github.com/Autumn-27/norma/transcript"
 )
 
 type taskAgentBundle struct {
+	domain         string          // task workload domain read when the bundle was built ("pentest" default)
 	runtime        *taskLLMRuntime // goal decomposition runtime
 	plannerRuntime *taskLLMRuntime
 	workerRuntime  *taskLLMRuntime
@@ -30,6 +31,25 @@ type taskAgentBundle struct {
 	pl             *agent.Planner
 	wk             *agent.Worker
 	main           *agent.MainAgent
+}
+
+// taskAgentKeys is the goal/planner/worker agent key triple one workload domain
+// runs on. Goal decomposition and the loop read the same helper so a code task
+// can never mix a pentest role into its chain.
+type taskAgentKeys struct {
+	goals   string
+	planner string
+	worker  string
+}
+
+// agentKeysForDomain maps a task domain to the agent keys it selects. Anything
+// but an explicit "code" keeps the pentest pack, including an empty or unknown
+// value, so pre-migration rows behave exactly as before.
+func agentKeysForDomain(domain string) taskAgentKeys {
+	if strings.EqualFold(strings.TrimSpace(domain), "code") {
+		return taskAgentKeys{goals: agent.CodeGoalsKey, planner: agent.CodePlannerKey, worker: agent.CodeWorkerKey}
+	}
+	return taskAgentKeys{goals: "goals", planner: "planner", worker: "worker"}
 }
 
 type llmAuditProfile struct {
@@ -785,35 +805,68 @@ func (s *Server) invalidateTaskAgents() {
 	s.taskAgentMu.Unlock()
 }
 
+// taskWorkloadDomain reads the task's workload domain; any failure (no DB, bad
+// id, unknown row) keeps the pentest default so pre-migration and test tasks
+// behave exactly as before.
+func (s *Server) taskWorkloadDomain(t *Task) string {
+	if s.m.pg == nil || t == nil {
+		return "pentest"
+	}
+	id, err := strconv.ParseInt(t.ID, 10, 64)
+	if err != nil {
+		return "pentest"
+	}
+	domain, err := s.m.pg.TaskDomain(context.Background(), id)
+	if err != nil || strings.TrimSpace(domain) == "" {
+		return "pentest"
+	}
+	return strings.TrimSpace(domain)
+}
+
 func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	s.taskAgentMu.Lock()
 	defer s.taskAgentMu.Unlock()
-	if bundle := s.taskAgents[t.ID]; bundle != nil {
+	// Read the workload domain for every lookup so a domain change after the first
+	// bundle (task created as pentest, then switched to code) rebuilds the pack
+	// instead of serving stale agents. The bundle caches it for the callers that
+	// only read the domain (goal decomposition).
+	domain := s.taskWorkloadDomain(t)
+	// An empty bundle domain marks a bundle built outside agentsForTask (tests or
+	// legacy wiring): keep it as injected.
+	if bundle := s.taskAgents[t.ID]; bundle != nil && (bundle.domain == "" || bundle.domain == domain) {
 		return bundle
 	}
-	goalRuntime := &taskLLMRuntime{s: s, taskID: t.ID, agentKey: "goals"}
-	plannerRuntime := &taskLLMRuntime{s: s, taskID: t.ID, agentKey: "planner"}
-	workerRuntime := &taskLLMRuntime{s: s, taskID: t.ID, agentKey: "worker"}
+	keys := agentKeysForDomain(domain)
+	ev := s.evidenceStore()
+	goalRuntime := &taskLLMRuntime{s: s, taskID: t.ID, agentKey: keys.goals}
+	plannerRuntime := &taskLLMRuntime{s: s, taskID: t.ID, agentKey: keys.planner}
+	workerRuntime := &taskLLMRuntime{s: s, taskID: t.ID, agentKey: keys.worker}
 	mainRuntime := &taskLLMRuntime{s: s, taskID: t.ID, agentKey: "mainagent"}
 	tx := transcript.NewStore(filepath.Join(s.m.dir, "transcripts"))
 	window := workerRuntime.CompactionWindow()
-	wk := agent.NewWorker(workerRuntime, "task-router", s.m.dir, tx, window, s.agentMaxTurns("worker"))
-	wk.SetFindingRecorder(s.evidenceStore())
+	wk := agent.NewWorker(workerRuntime, "task-router", s.m.dir, tx, window, s.agentMaxTurns(keys.worker))
+	wk.SetAgentKey(keys.worker)
+	wk.SetDB(s.m.pg)
+	wk.SetEvidenceStore(ev)
+	wk.SetFindingRecorder(ev)
 	wk.SetTriageClient(s.triageClient()) // advisory dedup on report_finding (nil = off)
 	s.applyTriageThreshold()             // stored suppression threshold (cheap, idempotent)
 	wk.SetCompactionWindowResolver(workerRuntime.CompactionWindow)
 	wk.SetNonStreaming(workerRuntime.nonStreaming) // per the task's currently active profile streaming switch (read every turn)
 	wk.SetMaxTokens(workerRuntime.maxTokens)       // as above, the output cap also follows the currently active profile
 	wk.SetNoaEnabled(s.m.NoaCompactionEnabled)     // experimental: noa context compaction (platform-level switch, read every run)
-	wk.SetRunTimeout(time.Duration(s.agentRunSeconds("worker")) * time.Second)
+	wk.SetRunTimeout(time.Duration(s.agentRunSeconds(keys.worker)) * time.Second)
 	wk.SetProxy(s.m.ProxyAddr(), s.m.ProxyCACert())
 	if s.m.traffic != nil {
 		wk.SetGateTraffic(s.m.traffic)
 	}
-	wk.SetWebSearch(s.webSearchFor("worker"))
+	wk.SetWebSearch(s.webSearchFor(keys.worker))
 	wk.SetConstraintInject(s.constraintInjectWorker) // operation-constraint injection into the worker (configurable, on by default)
-	pl := agent.NewPlanner(plannerRuntime, "task-router", s.m.dir, tx, plannerRuntime.CompactionWindow(), s.agentMaxTurns("planner"))
-	pl.SetFindingRecorder(s.evidenceStore())
+	pl := agent.NewPlanner(plannerRuntime, "task-router", s.m.dir, tx, plannerRuntime.CompactionWindow(), s.agentMaxTurns(keys.planner))
+	pl.SetAgentKey(keys.planner)
+	pl.SetDB(s.m.pg)
+	pl.SetEvidenceStore(ev)
+	pl.SetFindingRecorder(ev)
 	pl.SetTriageClient(s.triageClient()) // the planner registers findings too (wrap-up paths)
 	pl.SetCompactionWindowResolver(plannerRuntime.CompactionWindow)
 	pl.SetNonStreaming(plannerRuntime.nonStreaming)
@@ -822,7 +875,7 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	pl.SetKillWork(s.engine.KillWork)
 	pl.SetSteerWork(s.engine.SteerWork)
 	pl.SetProxy(s.m.ProxyAddr(), s.m.ProxyCACert())
-	pl.SetWebSearch(s.webSearchFor("planner"))
+	pl.SetWebSearch(s.webSearchFor(keys.planner))
 	pl.SetConstraintInject(s.constraintInjectPlanner) // operation-constraint injection into the planner (configurable, on by default)
 	// cold-digest §7: background compaction of cold nodes. This per-task planner set
 	// (agentsForTask) is exactly what the engine actually drives through the authoritative
@@ -832,7 +885,7 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	// default; shadow logs what would be shown, inject appends the block.
 	s.wireTaskLessons(t, wk, pl)
 	main := agent.NewMainAgent(mainRuntime, "task-router", s.m.dir, tx, mainRuntime.CompactionWindow(), s.agentMaxTurns("mainagent"))
-	main.SetFindingRecorder(s.evidenceStore())
+	main.SetFindingRecorder(ev)
 	main.SetCompactionWindowResolver(mainRuntime.CompactionWindow)
 	main.SetNonStreaming(mainRuntime.nonStreaming)
 	main.SetMaxTokens(mainRuntime.maxTokens)
@@ -841,6 +894,7 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	main.SetWebSearch(s.webSearchFor("mainagent"))
 	main.SetSteerWork(s.engine.SteerWork) // steer_work: real-time course correction on running work by a human
 	bundle := &taskAgentBundle{
+		domain:  domain,
 		runtime: goalRuntime, plannerRuntime: plannerRuntime, workerRuntime: workerRuntime,
 		mainRuntime: mainRuntime, pl: pl, wk: wk, main: main,
 	}

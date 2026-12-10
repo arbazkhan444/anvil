@@ -8,6 +8,7 @@ import (
 var codePackPromptKeys = []string{
 	"code",
 	"code_intake",
+	"code_goals",
 	"code_planner",
 	"code_worker",
 	"code_reviewer",

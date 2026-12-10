@@ -143,7 +143,11 @@ func (t *ToolSet) closeGoal(goalID, evidenceID int64, reason string) (actool.Res
 	if t.ts == nil {
 		return actool.Errorf("prove_goal requires a task context (exploration graph)"), nil
 	}
-	_ = t.ts.Link(evidenceID, db.RelProves, goalID)
+	// A code-domain proof needs no evidence node: the goal closes on the recorded
+	// verification runs alone, so there is nothing to link.
+	if evidenceID > 0 {
+		_ = t.ts.Link(evidenceID, db.RelProves, goalID)
+	}
 	_ = t.ts.SetNodeState(goalID, "met")
 	suffix := ""
 	if r := strings.TrimSpace(reason); r != "" {

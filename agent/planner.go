@@ -11,14 +11,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/arbaz-wft/anvil/db"
-	"github.com/arbaz-wft/anvil/intercept"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/Autumn-27/norma/transcript"
+	"github.com/arbaz-wft/anvil/db"
+	"github.com/arbaz-wft/anvil/evidence"
+	"github.com/arbaz-wft/anvil/intercept"
 )
 
 // Planner is the event-driven LLM planner (docs §4.3): each time the asset or
@@ -26,6 +27,9 @@ import (
 // assets, judges whether the task goal is met, and emits 0..N exploration intents
 // into the frontier. It is the sole intent generator.
 type Planner struct {
+	agentKey          string          // agent identity: prompt/tools/toolset lane ("" = "planner")
+	pg                *db.DB          // code-domain verification store (nil = unavailable)
+	evidence          *evidence.Store // code-domain check logs (nil = not stored)
 	runTimeout        time.Duration
 	settlementGrace   time.Duration
 	findingRecorder   FindingRecorder
@@ -61,8 +65,34 @@ type Planner struct {
 }
 
 func NewPlanner(prov llm.Provider, model, workDir string, tx *transcript.Store, window, maxTurns int) *Planner {
-	return &Planner{prov: prov, model: model, workDir: workDir, tx: tx, window: window, maxTurns: maxTurns, todos: map[int64]*actool.TodoStore{}}
+	return &Planner{agentKey: "planner", prov: prov, model: model, workDir: workDir, tx: tx, window: window, maxTurns: maxTurns, todos: map[int64]*actool.TodoStore{}}
 }
+
+// SetAgentKey selects the planner's identity: the prompt override slot, the
+// tool-augmentation/visibility key, the ToolSet write lane and the code-domain
+// tool policy (CodePlannerKey). An empty key keeps "planner".
+func (p *Planner) SetAgentKey(key string) {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		key = "planner"
+	}
+	p.agentKey = key
+}
+
+// AgentKey returns the planner's effective agent key.
+func (p *Planner) AgentKey() string {
+	if p.agentKey == "" {
+		return "planner"
+	}
+	return p.agentKey
+}
+
+// SetDB wires the Postgres handle the code-domain planner tools and proof gate
+// read (nil keeps them unavailable). Only a code-domain planner uses it.
+func (p *Planner) SetDB(pg *db.DB) { p.pg = pg }
+
+// SetEvidenceStore wires the content-addressed store check logs are saved to.
+func (p *Planner) SetEvidenceStore(ev *evidence.Store) { p.evidence = ev }
 
 func (p *Planner) SetRunTimeout(run time.Duration) { p.runTimeout = run }
 
@@ -524,9 +554,32 @@ Task goal: {{.Goal}}
 No duplicates, no padding; but when the goal is unmet and there are uncovered, deeper plays, dispatch them. Concise, focused, efficient.`
 
 func plannerSystem(goal, dataDir, workDir string) string {
-	body := renderSystem("planner", plannerDefaultTmpl, PlannerVars{Goal: goal, DataDir: dataDir, Now: nowStr()})
+	return plannerSystemFor("planner", goal, dataDir, workDir)
+}
+
+// plannerSystemFor renders the planner prompt for one agent key. The code-domain
+// planner renders its own seeded body (code_planner) while the pentest planner
+// keeps "planner"; the code-owned tails are identical.
+func plannerSystemFor(agentKey, goal, dataDir, workDir string) string {
+	def := plannerDefaultTmpl
+	if IsCodePlannerKey(agentKey) {
+		def = codePlannerDefaultTmpl
+	}
+	body := renderSystem(agentKey, def, PlannerVars{Goal: goal, DataDir: dataDir, Now: nowStr()})
+	if IsCodePlannerKey(agentKey) {
+		// The pentest artifact rule points at a run directory the code planner does
+		// not have (it reads the checkout); skip it so the prompt never asks for a
+		// write path the planner's read-only tools cannot use.
+		return body + untrustedDataRules + noiseProfileBlock()
+	}
 	return body + untrustedDataRules + artifactSpec(workDir) + noiseProfileBlock()
 }
+
+// wrapupKey is the agent key used to resolve this planner's wrap-up prompts. The
+// code-domain planner has its own task-timeout entry (same final-judgement duty);
+// its per-run wrap-up falls back to the domain-neutral default because the seeded
+// wrap-up table has no code_planner entry.
+func (p *Planner) wrapupKey() string { return p.AgentKey() }
 
 // Plan runs one planning round. emit, if non-nil, receives the planner's execution
 // steps (so users can see how it reads the situation and judges goals — the
@@ -593,7 +646,9 @@ func (p *Planner) planOnce(ctx context.Context, taskID int64, as *db.AssetStore,
 	// compaction. Synchronous part is cheap (a few queries); the LLM compaction
 	// runs in a detached goroutine so it never adds latency to this round.
 	// Compactor advances once in Plan, not on an internal retry.
-	tsx := NewToolSet(ts, "planner")
+	tsx := NewToolSet(ts, p.AgentKey())
+	tsx.SetDB(p.pg)
+	tsx.SetEvidenceStore(p.evidence)
 	tsx.SetFindingRecorder(p.findingRecorder)
 	tsx.SetTriageClient(p.triage)
 	// The host's finding recorder owns the live capture; prove_goal checks bound
@@ -606,7 +661,9 @@ func (p *Planner) planOnce(ctx context.Context, taskID int64, as *db.AssetStore,
 	}
 	tsx.SetTaskID(taskID)
 	tsx.SetStatefulGuard(intercept.StatefulGuardFromContext(ctx))
-	tsx.SetCoverageEnabled(coverageOn(as, taskID))
+	// Asset coverage is a pentest acceptance concept; a code planner judges an
+	// approved spec and verification runs, so it gets no coverage ledger/overview.
+	tsx.SetCoverageEnabled(!IsCodePlannerKey(p.AgentKey()) && coverageOn(as, taskID))
 	tsx.killWork = p.killWork   // enable kill_work tool (nil = unavailable)
 	tsx.steerWork = p.steerWork // enable steer_work tool (nil = unavailable)
 	if origin, _ := ts.OriginFactID(); origin > 0 {
@@ -614,9 +671,16 @@ func (p *Planner) planOnce(ctx context.Context, taskID int64, as *db.AssetStore,
 	}
 	// Domain tools + the basic default tool set (Read/Write/Edit/MultiEdit/LS/Glob/Grep/Bash).
 	// When the asset-coverage feature is off, drop add_task_scope/list_untested_assets (not in the prompt).
-	base := append(tsx.DropCoverageTools(tsx.PlannerTools()), defaultTools(p.workDir)...)
+	// A code-domain planner gets the narrow code allowlist and read-only file tools
+	// only: it judges an approved spec and verification runs, never edits the checkout.
+	var base []actool.CoreTool
+	if IsCodePlannerKey(p.AgentKey()) {
+		base = append(tsx.CodePlannerTools(), defaultReadOnlyTools(p.workDir)...)
+	} else {
+		base = append(tsx.DropCoverageTools(tsx.PlannerTools()), defaultTools(p.workDir)...)
+	}
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts)})
-	tools, def, cleanup := AugmentTools(WithToolQuery(ctx, plannerToolQuery(goal, triggers)), "planner", base)
+	tools, def, cleanup := AugmentTools(WithToolQuery(ctx, plannerToolQuery(goal, triggers)), p.AgentKey(), base)
 	defer cleanup()
 	// The key situation (just-finished intents + the pre-fetched full graph) goes into
 	// [this round's user input] (see input below); the system prompt keeps only the
@@ -633,7 +697,7 @@ func (p *Planner) planOnce(ctx context.Context, taskID int64, as *db.AssetStore,
 	// instruction], so it only makes the final goal judgment and produces no new intents.
 	tc := taskClockFrom(ctx)
 	if tc.Final {
-		situational += "\n\n[Task endgame wrap-up (special instruction for this round, overriding the normal planning flow above)]: " + resolveTaskTimeoutWrapup("planner")
+		situational += "\n\n[Task endgame wrap-up (special instruction for this round, overriding the normal planning flow above)]: " + resolveTaskTimeoutWrapup(p.wrapupKey())
 	}
 	// Task budget (off by default, see budget.go): the remaining-budget line, and on
 	// the forced wrap-up round the budget wrap-up instruction. Empty without a budget.
@@ -643,9 +707,19 @@ func (p *Planner) planOnce(ctx context.Context, taskID int64, as *db.AssetStore,
 	budgetRound := budgetRoundFrom(ctx)
 	situational += tsx.coverageLedgerBlock(tc.Final || budgetRound.WrapUp, env)
 	// The main run directory <workDir>/tasks/<taskID>/main; create it first.
-	taskDir := ensureRunDir(p.workDir, taskID, 0)
+	// A code-domain planner works in the task checkout <workDir>/tasks/<taskID>
+	// itself (the runner mounts it at /workspace) and creates no per-run leaf, so
+	// the checkout is never polluted, with tool output spilled outside it.
+	var taskDir, toolOut string
+	if IsCodePlannerKey(p.AgentKey()) {
+		taskDir = codeTaskRoot(p.workDir, taskID)
+		toolOut = codeToolOutputDir(p.workDir, taskID)
+	} else {
+		taskDir = ensureRunDir(p.workDir, taskID, 0)
+		toolOut = TaskToolOutputDir(p.workDir, taskID, taskDir)
+	}
 	ctx = intercept.WithReviewContext(ctx, taskDir, intercept.ReviewBackground{})
-	sysBody := plannerSystem(goal, p.workDir, taskDir)
+	sysBody := plannerSystemFor(p.AgentKey(), goal, p.workDir, taskDir)
 	constraints := ""
 	if p.wantConstraints() {
 		constraints = constraintBlock(ts)
@@ -659,9 +733,9 @@ func (p *Planner) planOnce(ctx context.Context, taskID int64, as *db.AssetStore,
 	// MaxDuration to the remainder so a running planning round enters wrap-up when the
 	// task hits its deadline (timeout → task-timeout prompt; turns → per-run prompt).
 	maxDur, clamped := clampMaxDuration(tc.DeadlineUnix, p.runTimeout)
-	settle := wrapupSettlement("planner", nil)
+	settle := wrapupSettlement(p.wrapupKey(), nil)
 	if tc.DeadlineUnix > 0 {
-		settle = wrapupSettlementForTask("planner", nil, clamped)
+		settle = wrapupSettlementForTask(p.wrapupKey(), nil, clamped)
 	}
 	observedProvider := &planningProvider{Provider: p.prov, budget: budgetRound.Meter}
 	opts := agentcore.Options{
@@ -685,8 +759,8 @@ func (p *Planner) planOnce(ctx context.Context, taskID int64, as *db.AssetStore,
 		DeepSeekSearchModel:   p.webSearch.DeepSeekModel,
 		WebSearchProxy:        p.webSearch.Proxy,
 		BashEnv:               append(proxyEnv(p.proxyAddr, p.proxyCACert), taskEnv(taskID)), // Bash subcommands go through the proxy + trust its CA by default
-		WorkingDir:            taskDir,                                                       // the main run directory <workDir>/tasks/<taskID>/main
-		ToolOutputDir:         TaskToolOutputDir(p.workDir, taskID, taskDir),
+		WorkingDir:            taskDir,                                                       // run dir; the code-domain planner works in the task checkout
+		ToolOutputDir:         toolOut,
 		MaxTurns:              p.turnCap(ctx), // 0 = unlimited; clamped by task turn budget and forced wrap-up cap
 		MaxDuration:           maxDur,         // 0=unlimited; with a deadline = time remaining until it
 		Compaction:            compactionConfig(p.compactionWindow()),

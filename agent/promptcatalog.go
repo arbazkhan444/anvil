@@ -294,6 +294,7 @@ const codeReporterDefaultTmpl = `You are the reporting agent for a coding run. Y
 func BuiltinPromptSeeds() map[string]string {
 	return map[string]string{
 		"goals":         goalsDefaultTmpl,
+		"code_goals":    codeGoalsDefaultTmpl,
 		"planner":       plannerDefaultTmpl,
 		"mainagent":     mainAgentDefaultTmpl,
 		"worker":        workerDefaultTmpl,

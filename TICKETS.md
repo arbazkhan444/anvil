@@ -22,6 +22,17 @@ Source of truth for tickets: [DESIGN.md](DESIGN.md) §19. Update this file as wo
 | ANV-023 Repo-aware prefetch | Deferred to P4/P6 | Needs `tasks.domain` (ANV-040) and the repo index (ANV-060); no specs/checks tables yet |
 | ANV-024 Chat code path hardening | Done | Network removal retries on active endpoints; delete cleans the conversation sandbox; verified normal turn and delete-while-running leave no worker/network |
 
+## P4 — Task loop
+
+| Ticket | Status | Notes |
+|---|---|---|
+| ANV-040 Domain + spec/repo columns | Done | `tasks.domain`, creation accepts `domain`, code goal gate skipped; spec links via task_id |
+| ANV-041 Engine domain selection | Done | Domain-aware bundle: code_goals/code_planner/code_worker, code tool sets, checkout as file root; live code task #9 finished done |
+| ANV-042 Generic anchors | Done | Migration 0033, entity anchors + nullable asset, legacy asset anchors kept |
+| ANV-043 Code planner/worker prompts | Done | Prompts now require file_scope/criterion_ids; spec + checkout are in the planner prefetch |
+| ANV-044 File leases | Done | `file_scope` on intents, overlap guard for open/running intents (code only) |
+| ANV-045 Reviewer trigger | Pending | Policy supports ReviewerRequired/Pass; engine trigger + record still to build |
+
 ## P3 — Verification
 
 | Ticket | Status | Notes |

@@ -8,12 +8,12 @@ import (
 	"log"
 	"strings"
 
-	"github.com/arbaz-wft/anvil/db"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/llm"
 	acperm "github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/Autumn-27/norma/transcript"
+	"github.com/arbaz-wft/anvil/db"
 )
 
 // goalsDefaultTmpl is the built-in EDITABLE body (section [A]) of the goals-decomposer
@@ -46,6 +46,45 @@ After registering constraints (if any), proceed to goal decomposition below.
 - Never invent goals the user did not mention
 
 Call set_goals to submit the results.`
+
+// CodeGoalsKey is the built-in agent key of the code-domain goal decomposer.
+const CodeGoalsKey = "code_goals"
+
+// IsCodeGoalsKey reports whether key selects the code-domain goal decomposer.
+func IsCodeGoalsKey(key string) bool { return key == CodeGoalsKey }
+
+// codeGoalsDefaultTmpl is the built-in EDITABLE body (section [A]) of the
+// code-domain goal decomposer, seeded into agent_prompts under code_goals. It
+// shares the set_goals/set_constraints contract with the pentest decomposer but
+// carries no asset-scope duty: a code task has a checkout and a spec, not a
+// coverage denominator.
+const codeGoalsDefaultTmpl = `You are the goal decomposer for a coding task. Your job is to state the **final deliverables** the run must produce, not to plan implementation steps.
+
+**Input**: the task goal and its description (the request, the repository, and any approved specification or acceptance criteria they name).
+
+**A goal is one final deliverable a human can verify**: a behaviour that works, a bug that no longer reproduces, a response/CLI/UI contract that holds, a migration that leaves the data readable.
+- Produce 1–5 goals; one deliverable per goal, and never split one deliverable into phases.
+- Each goal must be verifiable from the description's own acceptance criteria, the approved specification, or a check command the repository can run (build / typecheck / lint / unit / integration).
+- Name concrete identifiers (endpoint, command, screen, package) only when the goal/description states them.
+- When the description lists acceptance criteria, carry each into the goals (group them into one goal when they only judge the same deliverable).
+
+**What is NOT a goal (never submit as a goal)**:
+- implementation steps, file edits, refactors, review or reporting work
+- repository mapping, reading code, running tests — those are the means of proof
+- anything the task goal/description does not ask for; never invent scope, files or features
+
+**Constraints**: when the goal/description states limits on what may change (frozen API, no migrations, files out of bounds), register each with set_constraints (type=deny/allow) before decomposing.
+
+Call set_goals with the goals. Keep each text one self-contained sentence that can be judged without this conversation.`
+
+// GoalsPromptDefault returns the built-in editable body for a goals-decomposer
+// agent key. Unknown keys use the pentest body.
+func GoalsPromptDefault(agentKey string) string {
+	if IsCodeGoalsKey(agentKey) {
+		return codeGoalsDefaultTmpl
+	}
+	return goalsDefaultTmpl
+}
 
 // goalsScopeTail is the code-owned tail appended after the editable goals body
 // WHEN an asset store + task context are available. It teaches the decomposer to
@@ -126,6 +165,18 @@ func DecomposeGoals(ctx context.Context, prov llm.Provider, dataDir, goalText, d
 // letting the caller own provider selection/failover. maxTokens is the profile's
 // per-reply output cap (0 = send none).
 func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir, goalText, desc string, as *db.AssetStore, ts *db.ExplorationStore, taskID int64, nonStreaming bool, maxTokens int, emit func(db.Activity)) ([]GoalSpec, error) {
+	return DecomposeGoalsWithKey(ctx, prov, dataDir, goalText, desc, as, ts, taskID, nonStreaming, maxTokens, emit, "goals", goalsDefaultTmpl)
+}
+
+// DecomposeGoalsWithKey is the domain-aware variant: agentKey selects the prompt
+// override slot and the goal nodes' provenance, and promptBody is the in-code
+// fallback (empty means the key's built-in body, see GoalsPromptDefault).
+//
+// A code-domain key (CodeGoalsKey) never wires add_task_scope or the asset-scope
+// tail and passes no asset store to the tool set, so a coding task cannot pull a
+// pentest scope out of its goal. Every other key keeps the pentest behavior —
+// including the scope tail when an asset store and task are available.
+func DecomposeGoalsWithKey(ctx context.Context, prov llm.Provider, dataDir, goalText, desc string, as *db.AssetStore, ts *db.ExplorationStore, taskID int64, nonStreaming bool, maxTokens int, emit func(db.Activity), agentKey, promptBody string) ([]GoalSpec, error) {
 	if prov == nil {
 		return nil, ErrGoalDecompositionNoProvider
 	}
@@ -135,6 +186,17 @@ func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir,
 	trimmedGoal := strings.TrimSpace(goalText)
 	if trimmedGoal == "" {
 		return nil, ErrGoalDecompositionEmptyInput
+	}
+	agentKey = strings.TrimSpace(agentKey)
+	if agentKey == "" {
+		agentKey = "goals"
+	}
+	if strings.TrimSpace(promptBody) == "" {
+		promptBody = GoalsPromptDefault(agentKey)
+	}
+	codeDomain := IsCodeGoalsKey(agentKey)
+	if codeDomain {
+		as = nil // a code task has no asset scope to register
 	}
 	// Goal decomposition is a one-shot call: it does not attach a transcript store, so
 	// agentcore does not put a session id on the ctx (it only does when there is a
@@ -150,22 +212,23 @@ func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir,
 	if err != nil {
 		return nil, fmt.Errorf("goal decomposition failed to read existing goals: %w", err)
 	}
-	// worker="goals" tags the goal nodes' provenance; ts/taskID let set_goals link
-	// each goal under the task root. This is the catalog's real set_goals tool, so a
-	// web-edited description/schema on it applies here too.
-	tsx := &ToolSet{as: as, ts: ts, taskID: taskID, worker: "goals"}
+	// The agent key tags the goal nodes' provenance (the decomposer writes under its
+	// own lane); ts/taskID let set_goals link each goal under the task root. This is
+	// the catalog's real set_goals tool, so a web-edited description/schema on it
+	// applies here too.
+	tsx := &ToolSet{as: as, ts: ts, taskID: taskID, worker: agentKey}
 	// Description rides in the user message (same channel as the goal), NOT via the
 	// {{.EngagementDescription}} template var — else a prompt that references the var
 	// would inject the description twice. System prompt stays pure static instructions.
-	sys := renderSystem("goals", goalsDefaultTmpl, GoalsVars{DataDir: dataDir, Now: nowStr()})
+	sys := renderSystem(agentKey, promptBody, GoalsVars{DataDir: dataDir, Now: nowStr()})
 	// set_constraints is always available (it does not depend on the asset store): the body
 	// already contains the "extract operation constraints before decomposing goals" step
 	// (wording editable on the agent edit page); here we only need to wire the tool.
 	tools := []actool.CoreTool{tsx.setGoals(), tsx.setConstraints()}
 	// Wire add_task_scope only when we have a real asset store + task to write to.
 	// The scope-extraction tail is appended in lockstep so the prompt never asks for
-	// a tool that isn't present.
-	if as != nil && taskID > 0 {
+	// a tool that isn't present. A code-domain decomposer never gets either.
+	if !codeDomain && as != nil && taskID > 0 {
 		tools = append(tools, tsx.addTaskScope())
 		sys += goalsScopeTail
 	}

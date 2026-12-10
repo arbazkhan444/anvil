@@ -223,18 +223,33 @@ func (s *ExplorationStore) Root() (description, goal string, err error) {
 	return d.String, goal, err
 }
 
-// AddNode writes a typed reasoning node with optional anchors to asset ids.
-func (s *ExplorationStore) AddNode(kind string, payload map[string]any, priority int, state, origin string, anchors []int64) (int64, error) {
+// EntityAnchor is a generic anchor target: a domain entity (not an asset) that an
+// exploration node references, e.g. a repository file or symbol in a code task.
+// Kind names the entity's domain and ID is its id in that domain's table.
+type EntityAnchor struct {
+	Kind string
+	ID   int64
+}
+
+// AddNode writes a typed reasoning node with optional anchors to asset ids and/or
+// generic entity references.
+func (s *ExplorationStore) AddNode(kind string, payload map[string]any, priority int, state, origin string, anchors []int64, entities ...EntityAnchor) (int64, error) {
 	raw, _ := json.Marshal(payload)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-	// Validate fact anchors before creating a node. Key-share locks retain the
-	// checked assets through commit, closing the check/insert deletion race.
-	if kind == KindFact && len(anchors) > 0 {
-		if err := checkFactAnchorAssets(tx, anchors); err != nil {
+	// Validate anchors before creating a node. Key-share locks retain the checked
+	// assets through commit, closing the check/insert deletion race. Asset
+	// existence is checked for facts only, as before; a generic entity reference
+	// is validated for shape on any node kind.
+	checkedAssets := anchors
+	if kind != KindFact {
+		checkedAssets = nil
+	}
+	if len(checkedAssets) > 0 || len(entities) > 0 {
+		if err := checkFactAnchors(tx, checkedAssets, entities); err != nil {
 			return 0, err
 		}
 	}
@@ -250,10 +265,26 @@ VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
 			return 0, err
 		}
 	}
+	for _, e := range entities {
+		if _, err := tx.Exec(`INSERT INTO exploration_anchors(node_id, entity_kind, entity_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, id, e.Kind, e.ID); err != nil {
+			return 0, err
+		}
+	}
 	return id, tx.Commit()
 }
 
-func checkFactAnchorAssets(tx *sql.Tx, ids []int64) error {
+// checkFactAnchors validates the anchors about to be written for one node: every
+// asset id must exist (key-share locked through commit) and every generic entity
+// reference must be complete. Empty input is valid — a node with no anchors.
+func checkFactAnchors(tx *sql.Tx, ids []int64, entities []EntityAnchor) error {
+	for _, e := range entities {
+		if strings.TrimSpace(e.Kind) == "" || e.ID <= 0 {
+			return fmt.Errorf("entity anchor needs a non-empty kind and a positive id (got kind=%q id=%d)", e.Kind, e.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
 	rows, err := tx.Query("SELECT id FROM assets WHERE id = ANY($1::bigint[]) ORDER BY id FOR KEY SHARE", ids)
 	if err != nil {
 		return err
@@ -299,6 +330,50 @@ func (s *ExplorationStore) AddIntent(payload map[string]any, priority int, ancho
 	return s.AddNode("intent", normalized, priority, "open", origin, anchors)
 }
 
+// FileScopesInFlight returns every file scope (payload.file_scope) declared by an
+// intent of this task that is still open or running — the set a new intent's
+// scope must not overlap (ANV-044). Order follows intent id, so the first
+// conflict reported is deterministic.
+func (s *ExplorationStore) FileScopesInFlight(ctx context.Context) ([]string, error) {
+	return s.db.FileScopesInFlight(ctx, s.expID)
+}
+
+// FileScopesInFlight is the explicit-exploration variant of the store method.
+func (d *DB) FileScopesInFlight(ctx context.Context, explorationID int64) ([]string, error) {
+	rows, err := d.QueryContext(ctx, `
+SELECT payload->'file_scope'
+  FROM exploration_nodes
+ WHERE exploration_id=$1 AND kind='intent' AND state IN ('open','running')
+   AND jsonb_typeof(payload->'file_scope') = 'array'
+ ORDER BY id`, explorationID)
+	if err != nil {
+		return nil, err
+	}
+	var scopes []string
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		var got []string
+		if err := json.Unmarshal(raw, &got); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("decode file_scope: %w", err)
+		}
+		scopes = append(scopes, got...)
+	}
+	err = rows.Err()
+	closeErr := rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	return scopes, nil
+}
+
 // AddGoal writes a goal node (state open).
 func (s *ExplorationStore) AddGoal(payload map[string]any, origin string) (int64, error) {
 	return s.AddNode("goal", payload, 0, "open", origin, nil)
@@ -327,6 +402,21 @@ func (s *ExplorationStore) Anchor(nodeID, assetID int64) error {
 		return nil
 	}
 	_, err := s.db.Exec(`INSERT INTO exploration_anchors(node_id, asset_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, nodeID, assetID)
+	return err
+}
+
+// AnchorEntity records a node→entity reference edge: the same lineage/provenance
+// role as Anchor, for a domain entity (e.g. a repo file or symbol) that is not a
+// row of assets. A complete reference (non-empty kind, positive id) is required;
+// an invalid node id is ignored like Anchor. Idempotent.
+func (s *ExplorationStore) AnchorEntity(nodeID int64, kind string, id int64) error {
+	if nodeID <= 0 {
+		return nil
+	}
+	if strings.TrimSpace(kind) == "" || id <= 0 {
+		return fmt.Errorf("entity anchor needs a non-empty kind and a positive id (got kind=%q id=%d)", kind, id)
+	}
+	_, err := s.db.Exec(`INSERT INTO exploration_anchors(node_id, entity_kind, entity_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, nodeID, kind, id)
 	return err
 }
 

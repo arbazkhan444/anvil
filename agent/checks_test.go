@@ -341,6 +341,190 @@ func TestChecksRunAndRecordPG(t *testing.T) {
 	}
 }
 
+// TestChecksRecordVerificationCriteriaPG covers the criterion fallback: a
+// worker that names no criterion inherits its owning intent's criterion_ids.
+func TestChecksRecordVerificationCriteriaPG(t *testing.T) {
+	d := testDB(t)
+	t.Cleanup(func() { _ = d.Close() })
+	ctx := context.Background()
+
+	t.Run("single criterion from the owning intent", func(t *testing.T) {
+		task, store := recordCriteriaTask(t, d, "ac-1")
+		run := recordCriteriaRun(t, d, task.ID)
+		intent := addGuardNode(t, store, db.KindIntent, map[string]any{
+			"summary":       "make the failing test pass",
+			"criterion_ids": []string{"ac-1"},
+		}, "running")
+		ts := NewToolSet(store, "worker")
+		ts.SetTaskID(task.ID)
+		ts.SetDB(d)
+		ts.SetOwnerNode(intent)
+
+		res := callGuardTool(t, ts.recordVerificationTool(), fmt.Sprintf(`{"run_ids":[%d]}`, run.ID))
+		if res.IsError {
+			t.Fatalf("inherited criterion: %s", res.Flatten())
+		}
+		var out struct {
+			CriterionID  string   `json:"criterion_id"`
+			CriterionIDs []string `json:"criterion_ids"`
+			Assigned     int      `json:"assigned"`
+		}
+		if err := json.Unmarshal([]byte(res.Flatten()), &out); err != nil {
+			t.Fatalf("parse result: %v (%s)", err, res.Flatten())
+		}
+		if out.CriterionID != "ac-1" || strings.Join(out.CriterionIDs, ",") != "ac-1" || out.Assigned != 1 {
+			t.Fatalf("result = %+v, want ac-1 assigned once", out)
+		}
+		runs, err := d.ListVerificationRuns(ctx, task.ID)
+		if err != nil || len(runs) != 1 || runs[0].CriterionID != "ac-1" {
+			t.Fatalf("stored runs = %+v, %v; want the run linked to ac-1", runs, err)
+		}
+	})
+
+	t.Run("several intent criteria link the runs to each", func(t *testing.T) {
+		task, store := recordCriteriaTask(t, d, "ac-1", "ac-2")
+		run := recordCriteriaRun(t, d, task.ID)
+		intent := addGuardNode(t, store, db.KindIntent, map[string]any{
+			"summary":       "one handler test covers both criteria",
+			"criterion_ids": []string{"ac-1", "ac-2"},
+		}, "running")
+		ts := NewToolSet(store, "worker")
+		ts.SetTaskID(task.ID)
+		ts.SetDB(d)
+		ts.SetOwnerNode(intent)
+
+		// Every id is validated against the spec before anything is linked.
+		res := callGuardTool(t, ts.recordVerificationTool(), fmt.Sprintf(`{"criterion_ids":["ac-1","ac-404"],"run_ids":[%d]}`, run.ID))
+		if !res.IsError || !strings.Contains(res.Flatten(), "ac-404") {
+			t.Fatalf("unknown criterion = %v %q", res.IsError, res.Flatten())
+		}
+		if runs, _ := d.ListVerificationRuns(ctx, task.ID); len(runs) != 1 || runs[0].CriterionID != "" {
+			t.Fatalf("a refused id still linked a run: %+v", runs)
+		}
+
+		// With no explicit argument the intent's criteria drive the assignment.
+		res = callGuardTool(t, ts.recordVerificationTool(), fmt.Sprintf(`{"run_ids":[%d],"note":"covers both"}`, run.ID))
+		if res.IsError {
+			t.Fatalf("multi criterion: %s", res.Flatten())
+		}
+		var out struct {
+			CriterionID  string   `json:"criterion_id"`
+			CriterionIDs []string `json:"criterion_ids"`
+			Assigned     int      `json:"assigned"`
+			Note         string   `json:"note"`
+		}
+		if err := json.Unmarshal([]byte(res.Flatten()), &out); err != nil {
+			t.Fatalf("parse result: %v (%s)", err, res.Flatten())
+		}
+		if out.CriterionID != "" || strings.Join(out.CriterionIDs, ",") != "ac-1,ac-2" || out.Assigned != 2 || out.Note != "covers both" {
+			t.Fatalf("result = %+v, want both criteria assigned", out)
+		}
+		runs, err := d.ListVerificationRuns(ctx, task.ID)
+		if err != nil || len(runs) != 2 {
+			t.Fatalf("stored runs = %+v, %v; want one run per criterion", runs, err)
+		}
+		byCriterion := map[string]db.VerificationRun{}
+		for _, r := range runs {
+			byCriterion[r.CriterionID] = r
+		}
+		for _, id := range []string{"ac-1", "ac-2"} {
+			r, ok := byCriterion[id]
+			if !ok || r.Status != "pass" || r.Kind != "unit" || r.HeadSHA != run.HeadSHA ||
+				r.Command != run.Command || r.DurationMS != run.DurationMS {
+				t.Fatalf("criterion %s = %+v (all: %+v)", id, r, runs)
+			}
+		}
+
+		// Repeating the call adds no rows (already linked or equivalent).
+		res = callGuardTool(t, ts.recordVerificationTool(), fmt.Sprintf(`{"run_ids":[%d]}`, run.ID))
+		if res.IsError {
+			t.Fatalf("repeat: %s", res.Flatten())
+		}
+		if again, _ := d.ListVerificationRuns(ctx, task.ID); len(again) != 2 {
+			t.Fatalf("repeat created rows: %+v", again)
+		}
+	})
+
+	t.Run("explicit criterion_ids override the intent", func(t *testing.T) {
+		task, store := recordCriteriaTask(t, d, "ac-1", "ac-2")
+		run := recordCriteriaRun(t, d, task.ID)
+		intent := addGuardNode(t, store, db.KindIntent, map[string]any{
+			"summary":       "intent names ac-1",
+			"criterion_ids": []string{"ac-1"},
+		}, "running")
+		ts := NewToolSet(store, "worker")
+		ts.SetTaskID(task.ID)
+		ts.SetDB(d)
+		ts.SetOwnerNode(intent)
+
+		res := callGuardTool(t, ts.recordVerificationTool(), fmt.Sprintf(`{"criterion_ids":["ac-2"],"run_ids":[%d]}`, run.ID))
+		if res.IsError {
+			t.Fatalf("explicit criterion_ids: %s", res.Flatten())
+		}
+		runs, err := d.ListVerificationRuns(ctx, task.ID)
+		if err != nil || len(runs) != 1 || runs[0].CriterionID != "ac-2" {
+			t.Fatalf("stored runs = %+v, %v; want only ac-2", runs, err)
+		}
+	})
+
+	t.Run("no criterion is refused", func(t *testing.T) {
+		task, store := recordCriteriaTask(t, d, "ac-1")
+		run := recordCriteriaRun(t, d, task.ID)
+		intent := addGuardNode(t, store, db.KindIntent, map[string]any{"summary": "no criteria named"}, "running")
+		ts := NewToolSet(store, "worker")
+		ts.SetTaskID(task.ID)
+		ts.SetDB(d)
+		ts.SetOwnerNode(intent)
+
+		res := callGuardTool(t, ts.recordVerificationTool(), fmt.Sprintf(`{"run_ids":[%d]}`, run.ID))
+		if !res.IsError || !strings.Contains(res.Flatten(), "criterion_id is required") {
+			t.Fatalf("intent without criteria = %v %q", res.IsError, res.Flatten())
+		}
+		// No owning intent at all is the same refusal.
+		ts.SetOwnerNode(0)
+		res = callGuardTool(t, ts.recordVerificationTool(), fmt.Sprintf(`{"run_ids":[%d]}`, run.ID))
+		if !res.IsError || !strings.Contains(res.Flatten(), "criterion_id is required") {
+			t.Fatalf("no owning intent = %v %q", res.IsError, res.Flatten())
+		}
+	})
+}
+
+func recordCriteriaTask(t *testing.T, d *db.DB, ids ...string) (*db.Task, *db.ExplorationStore) {
+	t.Helper()
+	task := checksTestTask(t, d, nil, "")
+	spec := db.NewSpec{TaskID: task.ID, Problem: "record criteria"}
+	for _, id := range ids {
+		spec.Acceptance = append(spec.Acceptance, db.AcceptanceCriterion{ID: id, Text: "verify " + id})
+	}
+	if _, err := d.UpsertSpec(context.Background(), spec); err != nil {
+		t.Fatalf("UpsertSpec: %v", err)
+	}
+	if _, err := d.ApproveSpec(context.Background(), task.ID); err != nil {
+		t.Fatalf("ApproveSpec: %v", err)
+	}
+	return task, d.Exploration(task.ExplorationID)
+}
+
+func recordCriteriaRun(t *testing.T, d *db.DB, taskID int64) db.VerificationRun {
+	t.Helper()
+	exit := 0
+	run, err := d.CreateVerificationRun(context.Background(), db.NewVerificationRun{
+		TaskID:     taskID,
+		Kind:       "unit",
+		Target:     "pkg/record",
+		Command:    "go test ./pkg/record",
+		Status:     "pass",
+		ExitCode:   &exit,
+		DurationMS: 1200,
+		Summary:    json.RawMessage(`{"failed_tests":[]}`),
+		HeadSHA:    "feed1234",
+	})
+	if err != nil {
+		t.Fatalf("CreateVerificationRun: %v", err)
+	}
+	return *run
+}
+
 func TestChecksProveGoalDomainSeamPG(t *testing.T) {
 	d := testDB(t)
 	t.Cleanup(func() { _ = d.Close() })

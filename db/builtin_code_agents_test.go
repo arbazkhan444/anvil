@@ -2,9 +2,10 @@ package db
 
 import "testing"
 
-// TestBuiltinCodeAgents pins the code pack's built-in agents: the six keys must
+// TestBuiltinCodeAgents pins the code pack's built-in agents: the seven keys must
 // be present once each, with the role and run limits the task loop selects them
-// by (P4 keys planner/worker roles; the run limit bounds a single item).
+// by (goal decomposition plus planner/worker roles; the run limit bounds a single
+// item).
 func TestBuiltinCodeAgents(t *testing.T) {
 	want := []struct {
 		key     string
@@ -15,6 +16,7 @@ func TestBuiltinCodeAgents(t *testing.T) {
 	}{
 		{"code", "Code", "assistant", true, 3600},
 		{"code_intake", "Code Intake", "assistant", false, 1200},
+		{"code_goals", "Code Goals", "goals", false, 1200},
 		{"code_planner", "Code Planner", "planner", false, 1200},
 		{"code_worker", "Code Worker", "worker", true, 3600},
 		{"code_reviewer", "Code Reviewer", "assistant", false, 1800},
