@@ -8,6 +8,8 @@ import {
   FileIcon,
   FolderIcon,
   FolderPlusIcon,
+  GitBranchIcon,
+  GitCommitIcon,
   HardDriveIcon,
   PencilIcon,
   RefreshCwIcon,
@@ -27,8 +29,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
-import { api } from "@/lib/api";
+import { ApiError, api, type WorkspaceChange } from "@/lib/api";
 import { formatBytes, formatShortDateTime } from "@/lib/format";
+import { updateQuery } from "@/lib/navigation";
 import type { WorkspaceEntry, WorkspaceFile } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -56,8 +59,45 @@ function sheetView(file: WorkspaceFile): "image" | "text" | "tail" | "none" {
   return "text";
 }
 
+/**
+ * Orders checkout changes newest first. git status carries no timestamps, so
+ * "newest" is when this browser first saw the path; a path already on screen
+ * keeps its place across refreshes, and a genuinely new change goes to the top.
+ */
+function orderChanges(changes: WorkspaceChange[], seen: Map<string, number>): WorkspaceChange[] {
+  const present = new Set(changes.map((c) => c.path));
+  for (const path of [...seen.keys()]) if (!present.has(path)) seen.delete(path);
+  const now = Date.now();
+  changes.forEach((c, i) => {
+    if (!seen.has(c.path)) seen.set(c.path, now + i);
+  });
+  return [...changes].sort((a, b) => (seen.get(b.path) ?? 0) - (seen.get(a.path) ?? 0));
+}
+
+/** Human label for git's XY porcelain status code. */
+function changeLabel(status: string): string {
+  if (status === "??") return t("Untracked");
+  const code = status.trim().charAt(0);
+  if (code === "M") return t("Modified");
+  if (code === "A") return t("Added");
+  if (code === "D") return t("Deleted");
+  if (code === "R") return t("Renamed");
+  if (code === "C") return t("Copied");
+  if (code === "U") return t("Conflicted");
+  return status.trim() || t("Changed");
+}
+
+/** Tailwind tone for git's XY porcelain status code. */
+function changeTone(status: string): string {
+  if (status === "??") return "text-blue-600";
+  if (status.trim().charAt(0) === "D") return "text-destructive";
+  return "text-amber-600";
+}
+
 export default function WorkspacePage() {
   const [urlPath, setUrlPath] = useQueryState("path", "");
+  const [urlTask] = useQueryState("task_id", "");
+  const taskId = urlTask.trim();
   const [state, dispatch] = React.useReducer(workspacePageReducer, urlPath, (initialPath) => ({
     ...initialWorkspacePageState,
     path: initialPath,
@@ -80,22 +120,38 @@ export default function WorkspacePage() {
   const { editor: edit, mkdir } = state;
   const uploadRef = React.useRef<HTMLInputElement>(null);
 
+  // Pending changes of a task checkout, with the first-seen clock orderChanges
+  // uses. A change list only exists for a checkout; the shared work dir has none.
+  const [changed, setChanged] = React.useState<WorkspaceChange[]>([]);
+  const changeSeen = React.useRef(new Map<string, number>());
+  const [commitOpen, setCommitOpen] = React.useState(false);
+  const [commitMessage, setCommitMessage] = React.useState("");
+  const [committing, setCommitting] = React.useState(false);
+
   const loadSequence = React.useRef(0);
-  const load = React.useCallback((p: string) => {
-    const sequence = ++loadSequence.current;
-    dispatch({ type: "list/loadStarted" });
-    api
-      .workspaceList(p)
-      .then((r) => {
-        if (sequence === loadSequence.current) {
+  const load = React.useCallback(
+    (p: string) => {
+      const sequence = ++loadSequence.current;
+      dispatch({ type: "list/loadStarted" });
+      api
+        .workspaceList(p, taskId || undefined)
+        .then((r) => {
+          if (sequence !== loadSequence.current) return;
           dispatch({ type: "directoryLoaded", path: r.path, entries: r.entries });
-        }
-      })
-      .catch((e) => toast.error(t("Failed to read directory: {error}", { error: (e as Error).message })))
-      .finally(() => {
-        if (sequence === loadSequence.current) dispatch({ type: "list/loadFinished" });
-      });
-  }, []);
+          if ("changed" in r) {
+            setChanged(orderChanges(r.changed ?? [], changeSeen.current));
+          } else {
+            changeSeen.current.clear();
+            setChanged([]);
+          }
+        })
+        .catch((e) => toast.error(t("Failed to read directory: {error}", { error: (e as Error).message })))
+        .finally(() => {
+          if (sequence === loadSequence.current) dispatch({ type: "list/loadFinished" });
+        });
+    },
+    [taskId],
+  );
 
   React.useEffect(() => {
     load(path);
@@ -122,16 +178,26 @@ export default function WorkspacePage() {
       return;
     }
     api
-      .workspaceRead(e.path)
+      .workspaceRead(e.path, taskId || undefined)
       .then((f) => dispatch({ type: "fileOpened", file: f }))
       .catch((err) => toast.error(t("Failed to open file: {error}", { error: (err as Error).message })));
+  };
+
+  // A changed entry is either a file (open the sheet) or an untracked directory
+  // (git reports its trailing slash; browse into it).
+  const openChanged = (changePath: string) => {
+    if (changePath.endsWith("/")) {
+      navigateTo(changePath.replace(/\/+$/, ""));
+      return;
+    }
+    openFile({ name: changePath.split("/").pop() ?? changePath, path: changePath, dir: false, size: 0, mtime: 0 });
   };
 
   const saveFile = () => {
     if (!edit) return;
     dispatch({ type: "saveStarted" });
     api
-      .workspaceWrite(edit.file.path, edit.content)
+      .workspaceWrite(edit.file.path, edit.content, taskId || undefined)
       .then(() => {
         toast.success(t("Saved"));
         dispatch({ type: "saveSucceeded" });
@@ -149,7 +215,7 @@ export default function WorkspacePage() {
       : t('Confirm deleting file "{name}"?', { name: e.name });
     if (!window.confirm(question)) return;
     api
-      .workspaceDelete(e.path)
+      .workspaceDelete(e.path, taskId || undefined)
       .then(() => {
         toast.success(t("Deleted"));
         load(path);
@@ -160,7 +226,7 @@ export default function WorkspacePage() {
   const doUpload = (files: FileList | null) => {
     if (!files || files.length === 0) return;
     api
-      .workspaceUpload(path, Array.from(files))
+      .workspaceUpload(path, Array.from(files), taskId || undefined)
       .then((r) => {
         toast.success(t("Uploaded {count} files", { count: r.uploaded }));
         load(path);
@@ -176,7 +242,7 @@ export default function WorkspacePage() {
     if (!name) return;
     const target = path ? `${path}/${name}` : name;
     api
-      .workspaceMkdir(target)
+      .workspaceMkdir(target, taskId || undefined)
       .then(() => {
         toast.success(t("Directory created"));
         dispatch({ type: "directoryCreated" });
@@ -185,10 +251,51 @@ export default function WorkspacePage() {
       .catch((err) => toast.error(t("Create failed: {error}", { error: (err as Error).message })));
   };
 
+  const doCommit = () => {
+    const message = commitMessage.trim();
+    if (!taskId || !message || committing) return;
+    setCommitting(true);
+    api
+      .commitCheckout(taskId, message)
+      .then((r) => {
+        toast.success(t("Committed {sha}", { sha: r.head_sha.slice(0, 7) }));
+        setCommitOpen(false);
+        setCommitMessage("");
+        changeSeen.current.clear();
+        load(path);
+      })
+      .catch((err) => {
+        if (err instanceof ApiError && err.status === 409) toast.error(t("Nothing to commit"));
+        else toast.error(t("Commit failed: {error}", { error: (err as Error).message }));
+      })
+      .finally(() => setCommitting(false));
+  };
+
+  // Leaving the checkout drops both query parameters: a checkout path does not
+  // exist in the shared work dir, so starting it at the root is the only
+  // sensible landing.
+  const leaveCheckout = () => {
+    updateQuery({ task_id: null, path: null });
+    dispatch({ type: "pathChanged", path: "" });
+  };
+
   const view = edit && sheetView(edit.file);
 
   return (
     <div className="flex flex-col gap-4">
+      {taskId !== "" && (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">
+          <GitBranchIcon className="size-4 shrink-0 text-amber-600" />
+          <span className="font-medium">{t("Task checkout #{id}", { id: taskId })}</span>
+          <span className="text-muted-foreground">
+            {t("You are editing this task's git checkout, not the shared work dir.")}
+          </span>
+          <Button variant="ghost" size="sm" className="ml-auto" onClick={leaveCheckout}>
+            {t("Back to shared workspace")}
+          </Button>
+        </div>
+      )}
+
       {/* Header: breadcrumb + actions */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-1 text-sm">
@@ -210,6 +317,11 @@ export default function WorkspacePage() {
           ))}
         </div>
         <div className="flex items-center gap-2">
+          {taskId !== "" && (
+            <Button variant="outline" size="sm" onClick={() => setCommitOpen(true)}>
+              <GitCommitIcon /> {t("Commit")}
+            </Button>
+          )}
           <Button variant="outline" size="sm" onClick={() => dispatch({ type: "mkdirOpenChanged", open: true })}>
             <FolderPlusIcon /> {t("New folder")}
           </Button>
@@ -222,6 +334,42 @@ export default function WorkspacePage() {
           <input ref={uploadRef} type="file" multiple className="hidden" onChange={(e) => doUpload(e.target.files)} />
         </div>
       </div>
+
+      {taskId !== "" && (
+        <Card>
+          <CardContent className="p-0">
+            <div className="flex items-center gap-2 border-b px-4 py-2 text-sm font-medium">
+              <GitBranchIcon className="text-muted-foreground size-4" />
+              {t("Changed files")}
+              <span className="text-muted-foreground text-xs">{changed.length}</span>
+            </div>
+            <div className="max-h-64 overflow-auto">
+              {changed.length === 0 ? (
+                <p className="text-muted-foreground p-4 text-sm">{t("No changes")}</p>
+              ) : (
+                changed.map((c) => {
+                  const deleted = c.status.trim().startsWith("D");
+                  return (
+                    <button
+                      key={c.path}
+                      type="button"
+                      onClick={() => openChanged(c.path)}
+                      className="flex w-full items-center gap-2 px-4 py-1.5 text-left hover:bg-accent"
+                    >
+                      <span className={cn("w-20 shrink-0 font-mono text-[10px] uppercase", changeTone(c.status))}>
+                        {changeLabel(c.status)}
+                      </span>
+                      <span className={cn("truncate font-mono text-xs", deleted && "line-through opacity-60")}>
+                        {c.path}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardContent className="p-0">
@@ -274,7 +422,7 @@ export default function WorkspacePage() {
                           title={t("Download")}
                           onClick={() =>
                             api
-                              .workspaceDownload(e.path)
+                              .workspaceDownload(e.path, taskId || undefined)
                               .catch((err) =>
                                 toast.error(t("Download failed: {error}", { error: (err as Error).message })),
                               )
@@ -322,14 +470,21 @@ export default function WorkspacePage() {
                   path={edit.file.path}
                   size={edit.file.size}
                   type={workspaceImageType(edit.file.path) ?? ""}
+                  taskId={taskId}
                 />
               )}
               {view === "tail" && (
-                <WorkspaceTailPreview key={edit.file.path} path={edit.file.path} size={edit.file.size} />
+                <WorkspaceTailPreview
+                  key={edit.file.path}
+                  path={edit.file.path}
+                  size={edit.file.size}
+                  taskId={taskId}
+                />
               )}
               {view === "none" && (
                 <WorkspaceNoPreview
                   path={edit.file.path}
+                  taskId={taskId}
                   message={t("Binary file; online preview/editing is not supported.")}
                 />
               )}
@@ -367,7 +522,10 @@ export default function WorkspacePage() {
                       {edit.dirty ? t("Unsaved changes") : t("In sync")}
                     </span>
                     <div className="flex gap-2">
-                      <Button variant="outline" onClick={() => api.workspaceDownload(edit.file.path)}>
+                      <Button
+                        variant="outline"
+                        onClick={() => api.workspaceDownload(edit.file.path, taskId || undefined)}
+                      >
                         <DownloadIcon /> {t("Download")}
                       </Button>
                       <Button onClick={saveFile} disabled={!edit.dirty || edit.saving}>
@@ -401,6 +559,37 @@ export default function WorkspacePage() {
             </Button>
             <Button onClick={doMkdir} disabled={!mkdir.name.trim()}>
               {t("Create")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Commit */}
+      <Dialog
+        open={commitOpen}
+        onOpenChange={(open) => {
+          setCommitOpen(open);
+          if (!open) setCommitMessage("");
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t("Commit task checkout")}</DialogTitle>
+          </DialogHeader>
+          <Textarea
+            autoFocus
+            value={commitMessage}
+            onChange={(e) => setCommitMessage(e.target.value)}
+            placeholder={t("Commit message")}
+            spellCheck={false}
+            className="min-h-24 font-mono text-xs"
+          />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCommitOpen(false)}>
+              {t("Cancel")}
+            </Button>
+            <Button onClick={doCommit} disabled={!commitMessage.trim() || committing}>
+              <GitCommitIcon /> {committing ? t("Committing…") : t("Commit")}
             </Button>
           </DialogFooter>
         </DialogContent>

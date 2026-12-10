@@ -22,16 +22,16 @@ import {
   type WorkspacePreviewKind,
 } from "../_state/file-preview";
 
-function downloadFile(path: string) {
+function downloadFile(path: string, taskId?: string) {
   api
-    .workspaceDownload(path)
+    .workspaceDownload(path, taskId)
     .catch((err) => toast.error(t("Download failed: {error}", { error: (err as Error).message })));
 }
 
-function DownloadBar({ path }: { path: string }) {
+function DownloadBar({ path, taskId }: { path: string; taskId?: string }) {
   return (
     <div className="flex justify-end border-t p-3">
-      <Button variant="outline" onClick={() => downloadFile(path)}>
+      <Button variant="outline" onClick={() => downloadFile(path, taskId)}>
         <DownloadIcon /> {t("Download")}
       </Button>
     </div>
@@ -39,11 +39,11 @@ function DownloadBar({ path }: { path: string }) {
 }
 
 /** Shown in place of a preview: why there is none, and a download button. */
-export function WorkspaceNoPreview({ path, message }: { path: string; message: string }) {
+export function WorkspaceNoPreview({ path, taskId, message }: { path: string; taskId?: string; message: string }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
       <p className="text-muted-foreground text-sm">{message}</p>
-      <Button variant="outline" onClick={() => downloadFile(path)}>
+      <Button variant="outline" onClick={() => downloadFile(path, taskId)}>
         <DownloadIcon /> {t("Download file")}
       </Button>
     </div>
@@ -163,7 +163,17 @@ type ImageState =
  * object URL that is revoked on unmount. Mount it with key={path} so another
  * file starts from a fresh state.
  */
-export function WorkspaceImagePreview({ path, size, type }: { path: string; size: number; type: string }) {
+export function WorkspaceImagePreview({
+  path,
+  size,
+  type,
+  taskId,
+}: {
+  path: string;
+  size: number;
+  type: string;
+  taskId?: string;
+}) {
   const tooLarge = size > IMAGE_PREVIEW_MAX_BYTES;
   const [state, setState] = React.useState<ImageState>(tooLarge ? { status: "too_large" } : { status: "loading" });
 
@@ -172,7 +182,7 @@ export function WorkspaceImagePreview({ path, size, type }: { path: string; size
     const controller = new AbortController();
     let url = "";
     api
-      .workspaceImage(path, type, IMAGE_PREVIEW_MAX_BYTES, controller.signal)
+      .workspaceImage(path, type, IMAGE_PREVIEW_MAX_BYTES, controller.signal, taskId)
       .then((blob) => {
         if (controller.signal.aborted) return;
         if (!blob) {
@@ -189,16 +199,18 @@ export function WorkspaceImagePreview({ path, size, type }: { path: string; size
       controller.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [path, type, tooLarge]);
+  }, [path, type, tooLarge, taskId]);
 
   if (state.status === "loading") {
     return <div className="text-muted-foreground flex flex-1 items-center justify-center text-sm">{t("Loading…")}</div>;
   }
   if (state.status === "too_large") {
-    return <WorkspaceNoPreview path={path} message={t("File too large for online preview/editing.")} />;
+    return <WorkspaceNoPreview path={path} taskId={taskId} message={t("File too large for online preview/editing.")} />;
   }
   if (state.status === "failed") {
-    return <WorkspaceNoPreview path={path} message={t("Preview failed: {error}", { error: state.error })} />;
+    return (
+      <WorkspaceNoPreview path={path} taskId={taskId} message={t("Preview failed: {error}", { error: state.error })} />
+    );
   }
   return (
     <>
@@ -211,7 +223,7 @@ export function WorkspaceImagePreview({ path, size, type }: { path: string; size
           onError={() => setState({ status: "failed", error: t("This image could not be displayed.") })}
         />
       </div>
-      <DownloadBar path={path} />
+      <DownloadBar path={path} taskId={taskId} />
     </>
   );
 }
@@ -227,13 +239,13 @@ type TailState =
  * Range request, so a long log can still be read where it is newest. A file
  * whose end looks binary gets the download prompt. Mount it with key={path}.
  */
-export function WorkspaceTailPreview({ path, size }: { path: string; size: number }) {
+export function WorkspaceTailPreview({ path, size, taskId }: { path: string; size: number; taskId?: string }) {
   const [state, setState] = React.useState<TailState>({ status: "loading" });
 
   React.useEffect(() => {
     const controller = new AbortController();
     api
-      .workspaceTail(path, TAIL_PREVIEW_BYTES, controller.signal)
+      .workspaceTail(path, TAIL_PREVIEW_BYTES, controller.signal, taskId)
       .then((bytes) => {
         if (controller.signal.aborted) return;
         const text = bytes && decodeTail(bytes);
@@ -243,21 +255,23 @@ export function WorkspaceTailPreview({ path, size }: { path: string; size: numbe
         if (!controller.signal.aborted) setState({ status: "failed", error: (err as Error).message });
       });
     return () => controller.abort();
-  }, [path]);
+  }, [path, taskId]);
 
   if (state.status === "loading") {
     return <div className="text-muted-foreground flex flex-1 items-center justify-center text-sm">{t("Loading…")}</div>;
   }
   if (state.status === "none") {
-    return <WorkspaceNoPreview path={path} message={t("File too large for online preview/editing.")} />;
+    return <WorkspaceNoPreview path={path} taskId={taskId} message={t("File too large for online preview/editing.")} />;
   }
   if (state.status === "failed") {
-    return <WorkspaceNoPreview path={path} message={t("Preview failed: {error}", { error: state.error })} />;
+    return (
+      <WorkspaceNoPreview path={path} taskId={taskId} message={t("Preview failed: {error}", { error: state.error })} />
+    );
   }
   return (
     <>
       <WorkspaceTextPreview content={state.text} kind="text" tail={{ shown: state.shown, total: size }} />
-      <DownloadBar path={path} />
+      <DownloadBar path={path} taskId={taskId} />
     </>
   );
 }

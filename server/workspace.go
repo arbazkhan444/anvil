@@ -17,8 +17,9 @@ import (
 
 // Workspace file manager — browse / view / edit / download / upload / delete the
 // shared work dir (s.m.dir), where all agents write their artifacts. Every path is
-// confined to the work dir root (traversal via ".." is neutralised). All routes sit
-// behind requireAuth (see Handler()).
+// confined to the work dir root (traversal via ".." is neutralised). A ?task_id=
+// query parameter switches the root to that task's checkout instead
+// (workspace_task.go). All routes sit behind requireAuth (see Handler()).
 
 const (
 	maxWorkspaceRead   = 2 << 20   // 2 MiB: files bigger than this aren't inlined for view/edit (download instead)
@@ -172,14 +173,22 @@ func saveRootUpload(root *os.Root, rel string, hdr *multipart.FileHeader) error 
 }
 
 // wsResolveConfined maps a user-supplied relative path to a canonicalized path
-// inside the work dir, resolving symlinks in every component and rejecting any
-// traversal, broken symlink, symlink loop, or target that escapes s.m.dir.
+// inside the shared work dir. It keeps the historical signature for callers
+// outside the handlers; handlers resolve against their wsScope.
 func (s *Server) wsResolveConfined(rel string) (confinedPath, bool) {
-	cp, err := resolveWithinRoot(s.m.dir, rel, true)
+	return s.wsResolveInScope(wsScope{root: s.m.dir}, rel)
+}
+
+// wsResolveInScope maps rel to a canonicalized path inside sc.root, resolving
+// symlinks in every component and rejecting any traversal, broken symlink,
+// symlink loop, or target that escapes the root. The data-dir deny list applies
+// only to the shared work dir, never to a task checkout.
+func (s *Server) wsResolveInScope(sc wsScope, rel string) (confinedPath, bool) {
+	cp, err := resolveWithinRoot(sc.root, rel, true)
 	if err != nil {
 		return confinedPath{}, false
 	}
-	if workspacePathDenied(cp.realRoot, cp.realPath) {
+	if sc.denied() && workspacePathDenied(cp.realRoot, cp.realPath) {
 		return confinedPath{}, false
 	}
 	return cp, true
@@ -239,11 +248,16 @@ func workspaceHoldsDenied(realRoot, path string) bool {
 	return false
 }
 
-// wsRel renders an absolute path back as a workspace-relative path (forward slashes).
+// wsRel renders an absolute path back as a shared-work-dir-relative path (forward slashes).
 func (s *Server) wsRel(abs string) string {
-	base, err := resolveRealRoot(s.m.dir)
+	return wsRelFrom(s.m.dir, abs)
+}
+
+// wsRelFrom renders an absolute path relative to root (forward slashes).
+func wsRelFrom(root, abs string) string {
+	base, err := resolveRealRoot(root)
 	if err != nil {
-		base = filepath.Clean(s.m.dir)
+		base = filepath.Clean(root)
 	}
 	rel, err := filepath.Rel(base, abs)
 	if err != nil || rel == "." {
@@ -262,7 +276,11 @@ type wsEntry struct {
 
 // GET /api/workspace/list?path=<rel>
 func (s *Server) wsList(w http.ResponseWriter, r *http.Request) {
-	cp, ok := s.wsResolveConfined(r.URL.Query().Get("path"))
+	scope, ok := s.workspaceScope(w, r)
+	if !ok {
+		return
+	}
+	cp, ok := s.wsResolveInScope(scope, r.URL.Query().Get("path"))
 	if !ok {
 		writeErr(w, 400, "invalid path")
 		return
@@ -338,7 +356,7 @@ func (s *Server) wsList(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, wsEntry{
 			Name:  e.Name(),
-			Path:  s.wsRel(filepath.Join(abs, e.Name())),
+			Path:  wsRelFrom(scope.root, filepath.Join(abs, e.Name())),
 			Dir:   e.IsDir(),
 			Size:  info.Size(),
 			MTime: info.ModTime().UnixMilli(),
@@ -356,13 +374,23 @@ func (s *Server) wsList(w http.ResponseWriter, r *http.Request) {
 		}
 		return out[i].Name < out[j].Name
 	})
-	writeJSON(w, 200, map[string]any{"path": s.wsRel(abs), "entries": out})
+	resp := map[string]any{"path": wsRelFrom(scope.root, abs), "entries": out}
+	if scope.taskID != "" {
+		resp["root"] = "checkout"
+		resp["task_id"] = scope.taskID
+		resp["changed"] = gitWorkspaceChanges(r.Context(), scope.root, s.execPriv)
+	}
+	writeJSON(w, 200, resp)
 }
 
 // GET /api/workspace/read?path=<rel> — inline text for view/edit. Binary or oversize
 // files return {binary:true}/{too_large:true} with no content (use download instead).
 func (s *Server) wsRead(w http.ResponseWriter, r *http.Request) {
-	cp, ok := s.wsResolveConfined(r.URL.Query().Get("path"))
+	scope, ok := s.workspaceScope(w, r)
+	if !ok {
+		return
+	}
+	cp, ok := s.wsResolveInScope(scope, r.URL.Query().Get("path"))
 	if !ok {
 		writeErr(w, 400, "invalid path")
 		return
@@ -434,7 +462,7 @@ func (s *Server) wsRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if fi.Size() > maxWorkspaceRead {
-		writeJSON(w, 200, map[string]any{"path": s.wsRel(abs), "size": fi.Size(), "too_large": true, "binary": true})
+		writeJSON(w, 200, map[string]any{"path": wsRelFrom(scope.root, abs), "size": fi.Size(), "too_large": true, "binary": true})
 		return
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxWorkspaceRead+1))
@@ -443,18 +471,22 @@ func (s *Server) wsRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(data) > maxWorkspaceRead {
-		writeJSON(w, 200, map[string]any{"path": s.wsRel(abs), "size": fi.Size(), "too_large": true, "binary": true})
+		writeJSON(w, 200, map[string]any{"path": wsRelFrom(scope.root, abs), "size": fi.Size(), "too_large": true, "binary": true})
 		return
 	}
 	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
-		writeJSON(w, 200, map[string]any{"path": s.wsRel(abs), "size": fi.Size(), "binary": true})
+		writeJSON(w, 200, map[string]any{"path": wsRelFrom(scope.root, abs), "size": fi.Size(), "binary": true})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"path": s.wsRel(abs), "size": fi.Size(), "binary": false, "content": string(data)})
+	writeJSON(w, 200, map[string]any{"path": wsRelFrom(scope.root, abs), "size": fi.Size(), "binary": false, "content": string(data)})
 }
 
 // POST /api/workspace/write  {path, content} — create/overwrite a text file.
 func (s *Server) wsWrite(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.workspaceScope(w, r)
+	if !ok {
+		return
+	}
 	var req struct {
 		Path    string `json:"path"`
 		Content string `json:"content"`
@@ -463,7 +495,7 @@ func (s *Server) wsWrite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	cp, ok := s.wsResolveConfined(req.Path)
+	cp, ok := s.wsResolveInScope(scope, req.Path)
 	if !ok || cp.realPath == cp.realRoot {
 		writeErr(w, 400, "invalid path")
 		return
@@ -484,11 +516,16 @@ func (s *Server) wsWrite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, safeFSErr(err))
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "path": s.wsRel(cp.realPath)})
+	s.shareTaskWorkspacePath(cp.realRoot, rel, scope.taskID, false)
+	writeJSON(w, 200, map[string]any{"ok": true, "path": wsRelFrom(scope.root, cp.realPath)})
 }
 
 // POST /api/workspace/mkdir  {path}
 func (s *Server) wsMkdir(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.workspaceScope(w, r)
+	if !ok {
+		return
+	}
 	var req struct {
 		Path string `json:"path"`
 	}
@@ -496,7 +533,7 @@ func (s *Server) wsMkdir(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	cp, ok := s.wsResolveConfined(req.Path)
+	cp, ok := s.wsResolveInScope(scope, req.Path)
 	if !ok || cp.realPath == cp.realRoot {
 		writeErr(w, 400, "invalid path")
 		return
@@ -513,13 +550,18 @@ func (s *Server) wsMkdir(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, safeFSErr(err))
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "path": s.wsRel(cp.realPath)})
+	s.shareTaskWorkspacePath(cp.realRoot, rel, scope.taskID, true)
+	writeJSON(w, 200, map[string]any{"ok": true, "path": wsRelFrom(scope.root, cp.realPath)})
 }
 
 // DELETE /api/workspace/delete?path=<rel> — removes a file or a directory tree
 // (confined to the work dir; the root itself can't be deleted).
 func (s *Server) wsDelete(w http.ResponseWriter, r *http.Request) {
-	cp, ok := s.wsResolveConfined(r.URL.Query().Get("path"))
+	scope, ok := s.workspaceScope(w, r)
+	if !ok {
+		return
+	}
+	cp, ok := s.wsResolveInScope(scope, r.URL.Query().Get("path"))
 	if !ok {
 		writeErr(w, 400, "invalid path")
 		return
@@ -530,7 +572,7 @@ func (s *Server) wsDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	// entryPath is what RemoveAll removes: a symlink is removed as a link, a
 	// directory with everything beneath it.
-	if workspaceHoldsDenied(cp.realRoot, cp.entryPath) {
+	if scope.denied() && workspaceHoldsDenied(cp.realRoot, cp.entryPath) {
 		writeErr(w, 400, "cannot delete a directory that holds platform data (the capture CA, index and blob store)")
 		return
 	}
@@ -569,7 +611,11 @@ func (s *Server) wsDelete(w http.ResponseWriter, r *http.Request) {
 
 // GET /api/workspace/download?path=<rel> — stream a file as an attachment.
 func (s *Server) wsDownload(w http.ResponseWriter, r *http.Request) {
-	cp, ok := s.wsResolveConfined(r.URL.Query().Get("path"))
+	scope, ok := s.workspaceScope(w, r)
+	if !ok {
+		return
+	}
+	cp, ok := s.wsResolveInScope(scope, r.URL.Query().Get("path"))
 	if !ok {
 		writeErr(w, 400, "invalid path")
 		return
@@ -635,7 +681,11 @@ func (s *Server) wsDownload(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/workspace/upload?path=<dir> — multipart form field "file" (one or more).
 func (s *Server) wsUpload(w http.ResponseWriter, r *http.Request) {
-	dir, ok := s.wsResolveConfined(r.URL.Query().Get("path"))
+	scope, ok := s.workspaceScope(w, r)
+	if !ok {
+		return
+	}
+	dir, ok := s.wsResolveInScope(scope, r.URL.Query().Get("path"))
 	if !ok {
 		writeErr(w, 400, "invalid path")
 		return
@@ -670,7 +720,7 @@ func (s *Server) wsUpload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "missing upload file (form field file)")
 		return
 	}
-	dirRel := s.wsRel(dir.realPath)
+	dirRel := wsRelFrom(scope.root, dir.realPath)
 	saved := 0
 	for _, hdr := range files {
 		name := filepath.Base(hdr.Filename) // strip any path component
@@ -681,7 +731,7 @@ func (s *Server) wsUpload(w http.ResponseWriter, r *http.Request) {
 		if dirRel != "" {
 			destRel = dirRel + "/" + name
 		}
-		dest, okd := s.wsResolveConfined(destRel)
+		dest, okd := s.wsResolveInScope(scope, destRel)
 		if !okd || dest.realPath == dest.realRoot {
 			writeErr(w, 400, "invalid path")
 			return
@@ -698,6 +748,7 @@ func (s *Server) wsUpload(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 500, safeFSErr(err))
 			return
 		}
+		s.shareTaskWorkspacePath(dir.realRoot, rel, scope.taskID, false)
 		saved++
 	}
 	writeJSON(w, 200, map[string]any{"uploaded": saved})

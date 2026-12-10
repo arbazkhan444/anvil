@@ -20,8 +20,8 @@ Source of truth for tickets: [DESIGN.md](DESIGN.md) §19. Update this file as wo
 | ANV-011 Extra binds in the runner | Done | `ExecRequest.repo_path`, shared `repopath.Validate`, read-only same-path mount, unit tests |
 | ANV-012 Repo CRUD + validation | Done (API only, no UI page yet) | `db/migrations/0030_repos.sql`, `/api/repos`, `ValidateRepoPath`; create 201, outside-root 400 verified |
 | ANV-013 Checkout lifecycle | Done | Local clone at `tasks/<id>`, branch `anvil/<id>`, `task_checkouts` row; POST 201, duplicate 409, DELETE removes the clone and marks abandoned; clone owned by the executor |
-| ANV-014 Repo clone job | Not started | Depends on egress allowlist |
-| ANV-015 Workspace browser for code tasks | Not started | Reuse the Workspace page against the checkout |
+| ANV-014 Repo clone job | Done | https-only URL policy with exact host allowlist, in-memory job registry, 15 min timeout, partial cleanup, repo row; routes `/api/repos/clone` + `/api/repos/clone/{job}` |
+| ANV-015 Workspace browser for code tasks | Done | `task_id` root on all workspace calls, `changed` list, executor-owned writes, commit endpoint (`POST /api/tasks/{id}/checkout/commit`), Workspace page banner + changed section + commit dialog. E2E: write → `changed ??` → commit → new head → clean tree |
 
 ## Follow-ups found during the work
 
@@ -30,6 +30,7 @@ Source of truth for tickets: [DESIGN.md](DESIGN.md) §19. Update this file as wo
 - `docker-compose.ghcr.yml` points the code image at `ghcr.io/baarai/anvil-worker-code`, which is not published yet.
 - The Kubernetes backend ignores `ARTEX_CODE_WORKER_IMAGE` (Docker only for now).
 - `ANVIL_REPO_ROOTS` must be mounted read-only into BOTH the panel and the runner at the same paths; the runner revalidates repo binds against it.
+- Panel-owned clones (`ANVIL_CLONE_ROOT`, default `<data>/repos`) are trusted without `ANVIL_REPO_ROOTS`; they are for checkouts, not runner repo binds.
 - Git clone uses a one-command `GIT_CONFIG_GLOBAL` with `safe.directory=*` and `--no-hardlinks` (source is owned by the operator and lives on another mount).
 
 ## How to rebuild locally

@@ -25,6 +25,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Autumn-27/norma/llm"
+	actool "github.com/Autumn-27/norma/tool"
+	"github.com/Autumn-27/norma/transcript"
 	"github.com/arbaz-wft/anvil/agent"
 	"github.com/arbaz-wft/anvil/archivestore"
 	"github.com/arbaz-wft/anvil/db"
@@ -36,9 +39,6 @@ import (
 	"github.com/arbaz-wft/anvil/report"
 	"github.com/arbaz-wft/anvil/server/perm"
 	"github.com/arbaz-wft/anvil/traffic"
-	"github.com/Autumn-27/norma/llm"
-	actool "github.com/Autumn-27/norma/tool"
-	"github.com/Autumn-27/norma/transcript"
 )
 
 // BuildVersion is the backend application version, injected from cmd/artex at
@@ -873,6 +873,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/tasks/{id}/checkout", perm.Authenticated, s.createTaskCheckout)
 	s.handle(mux, "GET /api/tasks/{id}/checkout", perm.Authenticated, s.getTaskCheckout)
 	s.handle(mux, "DELETE /api/tasks/{id}/checkout", perm.Authenticated, s.deleteTaskCheckout)
+	s.handle(mux, "POST /api/tasks/{id}/checkout/commit", perm.Authenticated, s.commitTaskCheckout)
 	s.handle(mux, "POST /api/tasks/{id}/archive", perm.Authenticated, s.queueTaskArchive)
 	s.handle(mux, "POST /api/tasks/archive/batch", perm.Authenticated, s.queueTaskArchivesBatch)
 	s.handle(mux, "POST /api/task-archives/{id}/restore", perm.Authenticated, s.queueTaskArchiveRestore)
@@ -930,6 +931,8 @@ func (s *Server) apiRoutes() *apiMux {
 	// repo system
 	s.handle(mux, "GET /api/repos", perm.Authenticated, s.listRepos)
 	s.handle(mux, "POST /api/repos", perm.Authenticated, s.createRepo)
+	s.handle(mux, "POST /api/repos/clone", perm.Authenticated, s.cloneRepo)
+	s.handle(mux, "GET /api/repos/clone/{job}", perm.Authenticated, s.getRepoCloneJob)
 	s.handle(mux, "GET /api/repos/{id}", perm.Authenticated, s.getRepo)
 	s.handle(mux, "DELETE /api/repos/{id}", perm.Authenticated, s.deleteRepo)
 

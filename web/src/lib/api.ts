@@ -249,6 +249,13 @@ const del = <T>(p: string, body?: unknown) =>
 const arr = <T>(x: T[] | null | undefined): T[] => x ?? [];
 const tq = (task?: string, sep: "?" | "&" = "?") => (task ? `${sep}task=${encodeURIComponent(task)}` : "");
 
+// workspaceQuery builds the path/task_id query of the workspace routes. The
+// task id is added only for a task checkout, so shared-workdir URLs are
+// byte-identical to what they were before the checkout browser existed.
+function workspaceQuery(path: string, taskId?: string) {
+  return `path=${encodeURIComponent(path)}${taskId ? `&task_id=${encodeURIComponent(taskId)}` : ""}`;
+}
+
 // findingFilterParams serializes the findings page filters into a query string. List /
 // groups / asset tree / export all share this one copy; add new filters only here (the backend parses only this one too).
 function findingFilterParams(q: Omit<FindingQuery, "page" | "pageSize">): URLSearchParams {
@@ -318,6 +325,20 @@ export type TaskEgressView = {
   audit_mtime: string;
   entries: TaskEgressEntry[] | null;
   entries_truncated: boolean;
+};
+
+/** One pending change of a task checkout, from `git status --porcelain`. */
+export type WorkspaceChange = {
+  path: string;
+  /** git's two-column XY code: " M", "??", "R ", ... */
+  status: string;
+};
+
+/** A listing of a task checkout: the shared shape plus its pending changes. */
+export type WorkspaceCheckoutListing = WorkspaceListing & {
+  root: "checkout";
+  task_id: string;
+  changed: WorkspaceChange[];
 };
 
 export const api = {
@@ -580,29 +601,36 @@ export const api = {
   taskAssetRefs: (id: string, assetId: number) => get<CoverageAssetRefs>(`/tasks/${id}/asset-refs?asset_id=${assetId}`),
 
   // ---- workspace file manager (workDir) ----
-  workspaceList: (path = "") => get<WorkspaceListing>(`/workspace/list?path=${encodeURIComponent(path)}`),
-  workspaceRead: (path: string) => get<WorkspaceFile>(`/workspace/read?path=${encodeURIComponent(path)}`),
-  workspaceWrite: (path: string, content: string) =>
-    post<{ ok: boolean; path: string }>(`/workspace/write`, { path, content }),
-  workspaceMkdir: (path: string) => post<{ ok: boolean; path: string }>(`/workspace/mkdir`, { path }),
-  workspaceDelete: (path: string) => del<{ ok: boolean }>(`/workspace/delete?path=${encodeURIComponent(path)}`),
-  workspaceUpload: async (dir: string, files: File[]) => {
+  // taskId switches every call to that task's checkout (?task_id=); absent
+  // keeps the shared work dir. The server derives the root from its checkout
+  // record, so the id never reaches the filesystem as a path.
+  workspaceList: (path = "", taskId?: string) =>
+    get<WorkspaceListing | WorkspaceCheckoutListing>(`/workspace/list?${workspaceQuery(path, taskId)}`),
+  workspaceRead: (path: string, taskId?: string) =>
+    get<WorkspaceFile>(`/workspace/read?${workspaceQuery(path, taskId)}`),
+  workspaceWrite: (path: string, content: string, taskId?: string) =>
+    post<{ ok: boolean; path: string }>(`/workspace/write?${workspaceQuery("", taskId)}`, { path, content }),
+  workspaceMkdir: (path: string, taskId?: string) =>
+    post<{ ok: boolean; path: string }>(`/workspace/mkdir?${workspaceQuery("", taskId)}`, { path }),
+  workspaceDelete: (path: string, taskId?: string) =>
+    del<{ ok: boolean }>(`/workspace/delete?${workspaceQuery(path, taskId)}`),
+  workspaceUpload: async (dir: string, files: File[], taskId?: string) => {
     if (MOCK) return { uploaded: files.length };
     const fd = new FormData();
     for (const f of files) fd.append("file", f);
-    const r = await apiFetch(`/workspace/upload?path=${encodeURIComponent(dir)}`, {
+    const r = await apiFetch(`/workspace/upload?${workspaceQuery(dir, taskId)}`, {
       method: "POST",
       body: fd,
     });
     if (!r.ok) throw new Error(t("Upload failed: {error}", { error: r.status }));
     return r.json() as Promise<{ uploaded: number }>;
   },
-  workspaceDownload: async (path: string) => {
+  workspaceDownload: async (path: string, taskId?: string) => {
     let blob: Blob;
     if (MOCK) {
       blob = new Blob([`(demo) Sample download content of ${path}.`], { type: "text/plain" });
     } else {
-      const r = await apiFetch(`/workspace/download?path=${encodeURIComponent(path)}`);
+      const r = await apiFetch(`/workspace/download?${workspaceQuery(path, taskId)}`);
       if (!r.ok) throw new Error(t("Download failed: {error}", { error: r.status }));
       blob = await r.blob();
     }
@@ -615,13 +643,16 @@ export const api = {
     a.remove();
     URL.revokeObjectURL(objUrl);
   },
+  // Commits every change in the task checkout and returns the new branch head.
+  commitCheckout: (taskId: string | number, message: string) =>
+    post<{ ok: boolean; head_sha: string; committed: boolean }>(`/tasks/${taskId}/checkout/commit`, { message }),
   // Loads a workspace image for the preview sheet, or null when it is larger
   // than maxBytes. The Blob takes `type` from the caller's image allow-list,
   // not the server's guess, so a file that really holds HTML never becomes a
   // same-origin page if its object URL is opened in a tab.
-  workspaceImage: async (path: string, type: string, maxBytes: number, signal?: AbortSignal) => {
+  workspaceImage: async (path: string, type: string, maxBytes: number, signal?: AbortSignal, taskId?: string) => {
     if (MOCK) throw new Error(t("Binary file; online preview/editing is not supported."));
-    const r = await apiFetch(`/workspace/download?path=${encodeURIComponent(path)}`, { signal });
+    const r = await apiFetch(`/workspace/download?${workspaceQuery(path, taskId)}`, { signal });
     if (!r.ok) throw new Error(await errorMessage(r, t("Download failed: {error}", { error: r.status })));
     if (Number(r.headers.get("Content-Length")) > maxBytes) {
       await r.body?.cancel();
@@ -633,9 +664,9 @@ export const api = {
   // Loads up to the last maxBytes of a workspace file with a suffix Range
   // request on the download route, or null when the server sent more than
   // that (it ignored the range).
-  workspaceTail: async (path: string, maxBytes: number, signal?: AbortSignal) => {
+  workspaceTail: async (path: string, maxBytes: number, signal?: AbortSignal, taskId?: string) => {
     if (MOCK) throw new Error(t("File too large for online preview/editing."));
-    const r = await apiFetch(`/workspace/download?path=${encodeURIComponent(path)}`, {
+    const r = await apiFetch(`/workspace/download?${workspaceQuery(path, taskId)}`, {
       signal,
       headers: { Range: `bytes=-${maxBytes}` },
     });

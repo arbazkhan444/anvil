@@ -500,7 +500,7 @@ Prompts are seeded into `agent_prompts` and editable in the UI (`agent/promptcat
 Three options, in order of preference:
 
 1. **Bind an allowlisted host path** (v1): `ANVIL_REPO_ROOTS=/home/me/code`. The panel validates `repos.host_path` is under a root and resolves symlinks; the source is mounted read-only, and the panel creates a **local clone** for each task (see §11.4). The runner may also mount the source read-only at its own absolute path when a task asks for it (`ExecRequest.repo_path`), validated by the same shared rule.
-2. **Clone** into `<data>/repos/<repo>`: `POST /api/repos {url}`. Requires egress to the git host; runs in a one-shot job.
+2. **Clone** into `<data>/repos/<repo>`: `POST /api/repos/clone {url}` starts a background job (host allowlist `ANVIL_CLONE_HOSTS`, https only, 15 min timeout). The clone root is panel-owned (`ANVIL_CLONE_ROOT`), so it is trusted without `ANVIL_REPO_ROOTS`; it is for checkouts and agent edits, not for runner read-only reference mounts (the runner sees host paths).
 3. **Upload** an archive: last resort, size-capped.
 
 v1 ships option 1 + 2. Each task gets a **local clone** at `<data>/tasks/<task-id>`: `git clone --local <repo> <target>` then `git checkout -b anvil/<task-id>`. The clone is the task workspace the runner already binds to `/workspace`.
@@ -579,7 +579,8 @@ New:
 | Method | Path | Purpose |
 |---|---|---|
 | GET/POST | `/api/repos` | list/create repos (path validated) |
-| POST | `/api/repos/{id}/clone` | clone a remote repo (job) |
+| POST | `/api/repos/clone` | start a clone job (`{url,name?}` → 202 job id) |
+| GET | `/api/repos/clone/{job}` | clone job status (`queued/running/done/error`) |
 | POST | `/api/repos/{id}/index` | rebuild the code index |
 | GET | `/api/repos/{id}/map` | repo map for UI/agents |
 | GET/POST | `/api/specs`, `/api/specs/{id}` | read/update spec |
@@ -587,6 +588,7 @@ New:
 | GET | `/api/tasks/{id}/verifications` | checks + evidence |
 | GET | `/api/tasks/{id}/change-set` | diff, stat, patch |
 | POST | `/api/tasks/{id}/review` | approve/reject with note |
+| POST | `/api/tasks/{id}/checkout/commit` | commit the checkout working tree |
 | GET | `/api/tasks/{id}/review-packet` | reporter output |
 | GET | `/api/code/entities` | search for the UI |
 
@@ -717,8 +719,8 @@ Scope: create/remove a local clone + branch per task; record `task_checkouts`; r
 Acceptance: two tasks get isolated clones on `anvil/<task-id>`; deleting a task removes the clone and marks the row abandoned; the source repo is untouched.
 
 **ANV-014 — Repo clone job (M)**
-Scope: `POST /api/repos/{id}/clone`, one-shot sandbox job, progress events, egress allowlist for the git host.
-Acceptance: public repo clones; failure recorded with the exact error.
+Scope: `POST /api/repos/clone` + `GET /api/repos/clone/{job}`, in-memory job registry, https-only URL policy with an exact host allowlist, 15 min timeout, partial cleanup, repo row on success.
+Acceptance: a public repo clones into `ANVIL_CLONE_ROOT`; a rejected URL and a failed clone record the exact error.
 
 **ANV-015 — Workspace file browser for code tasks (S)**
 Scope: reuse the Workspace page against the task checkout; show changed files first.
