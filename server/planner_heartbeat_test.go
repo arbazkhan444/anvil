@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
+	"github.com/arbaz-wft/anvil/agent"
 	"github.com/Autumn-27/norma/llm"
 )
 

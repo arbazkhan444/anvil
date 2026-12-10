@@ -224,10 +224,10 @@ update_local(){
     ( cd web && npm ci --ignore-scripts && npm run build:static )
     rm -rf server/webui/dist && mkdir -p server/webui && cp -r web/out server/webui/dist
     info "Recompiling the embedded single binary (version ${BUILD_VERSION})…"
-    CGO_ENABLED=0 go build -tags embedui -trimpath -ldflags "${LDFLAGS}" -o artex ./cmd/artex
+    CGO_ENABLED=0 go build -tags embedui -trimpath -ldflags "${LDFLAGS}" -o anvil ./cmd/anvil
   else
     warn "npm not detected: building a backend **without the embedded frontend** (run the frontend separately with npm run dev)"
-    CGO_ENABLED=0 go build -ldflags "${LDFLAGS}" -o artex ./cmd/artex
+    CGO_ENABLED=0 go build -ldflags "${LDFLAGS}" -o anvil ./cmd/anvil
   fi
   ok "Build complete → ./artex"
   warn "Restart the running artex process to take effect (schema migrates automatically on restart)"

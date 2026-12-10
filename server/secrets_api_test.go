@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/traffic"
+	"github.com/arbaz-wft/anvil/db"
+	"github.com/arbaz-wft/anvil/traffic"
 )
 
 // No read endpoint returns a stored secret in clear, and a masked placeholder

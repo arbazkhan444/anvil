@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/arbaz-wft/anvil/db"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 

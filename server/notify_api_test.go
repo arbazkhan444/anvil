@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/notify"
+	"github.com/arbaz-wft/anvil/db"
+	"github.com/arbaz-wft/anvil/notify"
 )
 
 // This file covers the end-to-end behavior of the notification delivery feature:

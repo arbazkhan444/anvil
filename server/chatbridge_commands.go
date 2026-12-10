@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/chatbridge"
-	"github.com/Autumn-27/artex/db"
+	"github.com/arbaz-wft/anvil/agent"
+	"github.com/arbaz-wft/anvil/chatbridge"
+	"github.com/arbaz-wft/anvil/db"
 )
 
 // Task commands of the chat bridges (issue #5, part 2). Each command calls the

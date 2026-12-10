@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/intercept"
+	"github.com/arbaz-wft/anvil/db"
+	"github.com/arbaz-wft/anvil/intercept"
 )
 
 // PG test: needs a PostgreSQL database (ARTEX_PG_DSN); skipped without one.

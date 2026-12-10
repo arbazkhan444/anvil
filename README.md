@@ -1,10 +1,12 @@
 <div align="center">
 
-<img src="web/public/logo.svg" width="84" alt="ARTEX logo" />
+<img src="web/public/logo.svg" width="84" alt="ANVIL logo" />
 
-# ARTEX
+# ANVIL
 
-**Autonomous penetration testing that keeps its receipts.**
+**Autonomous senior engineering that keeps its receipts.**
+
+> ANVIL is a fork of [ARTEX](https://github.com/BaaRai/ARTEX), being refactored into a self-hosted coding agent. See [DESIGN.md](DESIGN.md) for the plan and ticket backlog. The upstream feature documentation below still describes the pentest product and is being replaced phase by phase.
 
 
 Self-hosted multi-agent offensive security. A planner explores, workers run real tools,

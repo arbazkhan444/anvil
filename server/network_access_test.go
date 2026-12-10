@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/sandbox"
+	"github.com/arbaz-wft/anvil/agent"
+	"github.com/arbaz-wft/anvil/sandbox"
 	actool "github.com/Autumn-27/norma/tool"
 )
 

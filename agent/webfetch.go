@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"net/url"
 
-	"github.com/Autumn-27/artex/egress"
-	"github.com/Autumn-27/artex/intercept"
-	"github.com/Autumn-27/artex/sandbox"
+	"github.com/arbaz-wft/anvil/egress"
+	"github.com/arbaz-wft/anvil/intercept"
+	"github.com/arbaz-wft/anvil/sandbox"
 	actool "github.com/Autumn-27/norma/tool"
 )
 

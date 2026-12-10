@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/sandbox"
+	"github.com/arbaz-wft/anvil/sandbox"
 )
 
 func TestArtifactSpecUsesContainerWorkdirInSandbox(t *testing.T) {

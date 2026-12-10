@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/evidence"
-	"github.com/Autumn-27/artex/traffic"
+	"github.com/arbaz-wft/anvil/db"
+	"github.com/arbaz-wft/anvil/evidence"
+	"github.com/arbaz-wft/anvil/traffic"
 	"github.com/Autumn-27/norma/llm"
 )
 

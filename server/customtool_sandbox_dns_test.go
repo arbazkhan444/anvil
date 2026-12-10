@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/intercept"
-	"github.com/Autumn-27/artex/sandbox"
+	"github.com/arbaz-wft/anvil/agent"
+	"github.com/arbaz-wft/anvil/intercept"
+	"github.com/arbaz-wft/anvil/sandbox"
 )
 
 // dnsTable answers lookups from a table, without the network; a name it does

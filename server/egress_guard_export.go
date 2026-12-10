@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/sandbox"
+	"github.com/arbaz-wft/anvil/db"
+	"github.com/arbaz-wft/anvil/sandbox"
 )
 
 // EgressGuardScope is the operator-approved scope of a set of tasks in the

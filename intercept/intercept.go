@@ -26,8 +26,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/db"
+	"github.com/arbaz-wft/anvil/config"
+	"github.com/arbaz-wft/anvil/db"
 	shsyntax "mvdan.cc/sh/v3/syntax"
 )
 

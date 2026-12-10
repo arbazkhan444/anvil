@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/arbaz-wft/anvil/db"
 )
 
 // Issue #1053. These tests drive the real record_fact and prove_goal handlers

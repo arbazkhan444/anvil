@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/config"
+	"github.com/arbaz-wft/anvil/config"
 )
 
 // nativeHTTPObserver belongs to one tool invocation. Each call of its concrete

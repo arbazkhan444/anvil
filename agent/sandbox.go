@@ -13,8 +13,8 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/Autumn-27/artex/intercept"
-	"github.com/Autumn-27/artex/sandbox"
+	"github.com/arbaz-wft/anvil/intercept"
+	"github.com/arbaz-wft/anvil/sandbox"
 	actool "github.com/Autumn-27/norma/tool"
 )
 

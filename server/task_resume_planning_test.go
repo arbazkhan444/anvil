@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
+	"github.com/arbaz-wft/anvil/agent"
+	"github.com/arbaz-wft/anvil/db"
 )
 
 // planningRows counts the task's planner_progress rows.

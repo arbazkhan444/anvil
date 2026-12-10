@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/intercept"
-	"github.com/Autumn-27/artex/sandbox"
+	"github.com/arbaz-wft/anvil/agent"
+	"github.com/arbaz-wft/anvil/db"
+	"github.com/arbaz-wft/anvil/intercept"
+	"github.com/arbaz-wft/anvil/sandbox"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 )

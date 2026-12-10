@@ -8,7 +8,7 @@
 # Environment:
 #   ARTEX_JWT_KEY_DIR  Key directory containing jwt.key and secret.key (default: ./keys)
 #   ARTEX_PG_DSN       PostgreSQL DSN for atomic DB secret re-encryption & session invalidation
-#   ARTEX_BIN          Path to the artex binary (default: auto-detected or `go run ./cmd/artex`)
+#   ARTEX_BIN          Path to the artex binary (default: auto-detected or `go run ./cmd/anvil`)
 #
 # Guarantees:
 #   1. Tightens KEY_DIR to 0700 and creates staged keys with umask 077 (0600).
@@ -96,7 +96,7 @@ if [ "$FILES_ONLY" -eq 0 ] && [ -n "$DSN" ]; then
     ARTEX_PG_DSN="$DSN" artex -rotate-secrets       -rotate-old-secret-file "$OLD_SECRET_FOR_DB"       -rotate-new-secret-file "$TMP_SECRET"
   else
     REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-    (cd "$REPO_ROOT" && ARTEX_PG_DSN="$DSN" go run ./cmd/artex -rotate-secrets       -rotate-old-secret-file "$OLD_SECRET_FOR_DB"       -rotate-new-secret-file "$TMP_SECRET")
+    (cd "$REPO_ROOT" && ARTEX_PG_DSN="$DSN" go run ./cmd/anvil -rotate-secrets       -rotate-old-secret-file "$OLD_SECRET_FOR_DB"       -rotate-new-secret-file "$TMP_SECRET")
   fi
 elif [ "$FILES_ONLY" -eq 0 ] && [ -f "$SECRET_PATH" ]; then
   echo "[rotate-secrets] WARN: ARTEX_PG_DSN/--dsn not set; rotating key files only." >&2

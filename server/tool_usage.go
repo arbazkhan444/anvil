@@ -7,8 +7,8 @@ import (
 
 	actool "github.com/Autumn-27/norma/tool"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
+	"github.com/arbaz-wft/anvil/agent"
+	"github.com/arbaz-wft/anvil/db"
 )
 
 type toolUsageRecorder interface {

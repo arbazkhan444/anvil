@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/sandbox"
+	"github.com/arbaz-wft/anvil/agent"
+	"github.com/arbaz-wft/anvil/db"
+	"github.com/arbaz-wft/anvil/sandbox"
 )
 
 func withSandboxRequired(t *testing.T) {

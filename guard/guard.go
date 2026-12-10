@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Autumn-27/artex/intercept"
+	"github.com/arbaz-wft/anvil/intercept"
 	"github.com/Autumn-27/norma/hook"
 )
 

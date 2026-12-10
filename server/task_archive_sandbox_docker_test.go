@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/sandbox"
+	"github.com/arbaz-wft/anvil/sandbox"
 )
 
 // Requires a disposable PostgreSQL database, a local Docker daemon and prebuilt

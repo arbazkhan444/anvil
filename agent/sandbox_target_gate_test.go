@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/intercept"
-	"github.com/Autumn-27/artex/sandbox"
+	"github.com/arbaz-wft/anvil/db"
+	"github.com/arbaz-wft/anvil/intercept"
+	"github.com/arbaz-wft/anvil/sandbox"
 )
 
 // The tests below cover the review points raised on the hostname-pin fix
