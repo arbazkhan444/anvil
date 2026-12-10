@@ -2,7 +2,8 @@
 
 import * as React from "react";
 
-import { DownloadIcon } from "lucide-react";
+import { DownloadIcon, MessageSquareIcon } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -59,10 +60,12 @@ function specStatusLabel(status: TaskSpec["status"]) {
 // Checks tab (ANV-030): the task's spec, its workload domain, and every check the
 // agent ran with the stored log/report/screenshot. Runs are written by the worker
 // mid-task, so the tab polls while visible.
-export function ChecksTab({ taskId }: { taskId: string }) {
+export function ChecksTab({ taskId, taskName = "" }: { taskId: string; taskName?: string }) {
+  const router = useRouter();
   const [data, setData] = React.useState<VerificationList | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [approving, setApproving] = React.useState(false);
+  const [startingIntake, setStartingIntake] = React.useState(false);
   const [savingDomain, setSavingDomain] = React.useState(false);
   const [downloading, setDownloading] = React.useState<number | null>(null);
 
@@ -94,6 +97,21 @@ export function ChecksTab({ taskId }: { taskId: string }) {
       toast.error((e as Error).message || t("Failed to approve the spec."));
     } finally {
       setApproving(false);
+    }
+  };
+
+  // Start intake (ANV-052): one task-bound conversation with the read-only
+  // intake agent. The button is offered while there is no spec or only a draft.
+  const startIntake = async () => {
+    setStartingIntake(true);
+    try {
+      const name = taskName.trim() || t("task {id}", { id: taskId });
+      const conversation = await api.startTaskIntake(taskId, `Intake: ${name}`);
+      router.push(`/chat?c=${conversation.id}`);
+    } catch (e) {
+      toast.error((e as Error).message || t("Failed to start intake."));
+    } finally {
+      setStartingIntake(false);
     }
   };
 
@@ -169,9 +187,15 @@ export function ChecksTab({ taskId }: { taskId: string }) {
                     {t("The problem statement and acceptance criteria that define what this task must prove.")}
                   </CardDescription>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {spec ? (
                     <Badge variant={SPEC_STATUS_VARIANT[spec.status]}>{specStatusLabel(spec.status)}</Badge>
+                  ) : null}
+                  {!spec || spec.status === "draft" ? (
+                    <Button size="sm" variant="outline" onClick={() => void startIntake()} disabled={startingIntake}>
+                      <MessageSquareIcon data-icon="inline-start" />
+                      {startingIntake ? t("Starting…") : t("Start intake")}
+                    </Button>
                   ) : null}
                   {spec?.status === "draft" ? (
                     <Button size="sm" onClick={() => void approve()} disabled={approving}>

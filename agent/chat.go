@@ -9,14 +9,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/arbaz-wft/anvil/db"
-	"github.com/arbaz-wft/anvil/guard"
-	"github.com/arbaz-wft/anvil/intercept"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/Autumn-27/norma/transcript"
+	"github.com/arbaz-wft/anvil/db"
+	"github.com/arbaz-wft/anvil/guard"
+	"github.com/arbaz-wft/anvil/intercept"
 )
 
 // ChatAgent is the generic, task-independent conversational runner behind the chat
@@ -204,6 +204,31 @@ func validChatSessionID(id string) bool {
 	return true
 }
 
+// chatTaskWorkspaceKey lets a task-bound intake conversation read the task
+// checkout instead of an empty per-session directory. Only the read-only intake
+// agent may use it; the path is derived from the conversation's bound task.
+type chatTaskWorkspaceKey struct{}
+
+// WithChatTaskWorkspace attaches the task checkout a bound intake conversation
+// reads. The ChatAgent validates it before use.
+func WithChatTaskWorkspace(ctx context.Context, dir string) context.Context {
+	return context.WithValue(ctx, chatTaskWorkspaceKey{}, dir)
+}
+
+func chatTaskWorkspace(ctx context.Context) (string, bool) {
+	dir, ok := ctx.Value(chatTaskWorkspaceKey{}).(string)
+	return dir, ok && strings.TrimSpace(dir) != ""
+}
+
+// taskWorkspaceInside reports whether dir is a task directory under
+// <workDir>/tasks, so a context value can never point the file tools elsewhere.
+func taskWorkspaceInside(workDir, dir string) bool {
+	base := filepath.Clean(filepath.Join(workDir, "tasks"))
+	clean := filepath.Clean(dir)
+	rel, err := filepath.Rel(base, clean)
+	return err == nil && rel != "." && !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel)
+}
+
 func sessionDirInside(workDir, sessionWorkDir string) bool {
 	base := filepath.Clean(filepath.Join(workDir, "sessions"))
 	clean := filepath.Clean(sessionWorkDir)
@@ -235,6 +260,15 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	sessionWorkDir := filepath.Join(c.workDir, "sessions", sessionID)
 	if !sessionDirInside(c.workDir, sessionWorkDir) {
 		return "", fmt.Errorf("invalid session id %q", sessionID)
+	}
+	// A task-bound intake conversation reads the task checkout: its spec must cite
+	// the real repository, not an empty chat session directory. The path is
+	// derived from the conversation's task and validated under <workDir>/tasks.
+	if dir, ok := chatTaskWorkspace(ctx); ok && agentKey == CodeIntakeKey {
+		if !taskWorkspaceInside(c.workDir, dir) {
+			return "", fmt.Errorf("invalid intake workspace for session %q", sessionID)
+		}
+		sessionWorkDir = dir
 	}
 	// Sandboxed retests share the runner's task workspace with file tools. Bind
 	// this exception to the retester, conversation, and exact task directory;

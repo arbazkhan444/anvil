@@ -27,10 +27,10 @@ Source of truth for tickets: [DESIGN.md](DESIGN.md) §19. Update this file as wo
 | Ticket | Status | Notes |
 |---|---|---|
 | ANV-050 Spec schema + API | Done (P3) | specs table, GET/POST/approve, domain control |
-| ANV-051 Clarification tool | Pending | `request_clarification` + blocking intake |
-| ANV-052 Intake prompt + testable criteria | Pending | Prompt seeded; needs the tool flow |
+| ANV-051 Clarification tool | Done | Task-bound conversation (`conversations.task_id`), `request_clarification` records a question activity and ends the turn; live: agent asked one question, task stayed paused |
+| ANV-052 Intake prompt + testable criteria | Done | Prompt uses `request_clarification`/`write_spec`/`read_spec`; intake reads the task checkout (not the session dir); live spec with testable criteria approved |
 | ANV-053 Change set diff + review | Done | `/change-set` diff + stat, Changes tab with diff/files, approve/reject records `human_review` runs. UI approve verified (run id 5) |
-| ANV-054 Review packet | Pending | Reporter summary with evidence |
+| ANV-054 Review packet | Done | `GET /review-packet` deterministic Markdown (spec, criteria status, change set, checks, reviews, proof gaps); Packet tab with Copy/Download; live verified on task 9 |
 
 ## P4 — Task loop
 

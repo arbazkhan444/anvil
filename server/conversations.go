@@ -82,6 +82,7 @@ func (s *Server) pgCreateConversation(w http.ResponseWriter, r *http.Request) {
 		Title        string `json:"title"`
 		LLMProfileID *int64 `json:"llm_profile_id"`
 		TargetGate   bool   `json:"target_gate"` // approval gate for asset targets, opt-in
+		TaskID       *int64 `json:"task_id"`     // bind an intake conversation to a code task
 	}
 	if !decodeConversationRequest(w, r, &req) {
 		return
@@ -118,7 +119,27 @@ func (s *Server) pgCreateConversation(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, fmt.Sprintf("Title must be at most %d characters", maxConversationTitleRunes))
 		return
 	}
-	c, err := pg.CreateConversationGated(req.AgentKey, title, req.LLMProfileID, req.TargetGate)
+	if req.TaskID != nil {
+		if *req.TaskID <= 0 {
+			writeErr(w, 400, "task_id must be a positive task id")
+			return
+		}
+		domain, err := pg.TaskDomain(r.Context(), *req.TaskID)
+		if err != nil {
+			// TaskDomain reports a missing task as exactly "task not found".
+			if err.Error() == "task not found" {
+				writeErr(w, 400, "task not found")
+			} else {
+				writeErr(w, 500, err.Error())
+			}
+			return
+		}
+		if domain != "code" {
+			writeErr(w, 400, "only code tasks can be bound to a conversation")
+			return
+		}
+	}
+	c, err := pg.CreateConversationWithTask(req.AgentKey, title, req.LLMProfileID, req.TargetGate, req.TaskID)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -652,6 +673,11 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 		}
 		ctx = sandboxCtx
 		defer cleanup()
+	}
+	// A task-bound intake conversation reads the task checkout so its spec cites
+	// the real repository. Only the read-only intake agent can reach it.
+	if c.AgentKey == agent.CodeIntakeKey && c.TaskID != nil && *c.TaskID > 0 {
+		ctx = agent.WithChatTaskWorkspace(ctx, filepath.Join(s.m.dir, "tasks", strconv.FormatInt(*c.TaskID, 10)))
 	}
 	// precedence: the conversation agent's own binding → this conversation's pin → global.
 	ca := s.resolveChatAgent(c)

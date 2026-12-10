@@ -207,6 +207,12 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 			}
 		}
 
+		// Intake tools: the code_intake agent records clarifying questions and
+		// writes the bound task's spec. No tools row — bound by agent key here.
+		if agentKey == agent.CodeIntakeKey {
+			extra = append(extra, intakeTools(pg)...)
+		}
+
 		cleanup := func() {
 			for _, c := range closers {
 				_ = c.Close()

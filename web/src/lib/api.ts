@@ -462,6 +462,23 @@ export type ReviewInput = {
   head_sha?: string;
 };
 
+// ---- review packet (ANV-054) ----
+
+/** The deterministic Markdown review packet and when the backend assembled it. */
+export type TaskReviewPacket = {
+  markdown: string;
+  /** RFC3339 timestamp; render with formatShortDateTime */
+  generated_at: string;
+};
+
+/** The task-bound intake conversation the Checks tab starts. */
+export type IntakeConversation = {
+  id: number;
+  task_id: number;
+  agent_key: string;
+  title: string;
+};
+
 export const api = {
   previewLLMPolicy: (input: LLMPolicyInput) => post<LLMCachePolicy>("/llm/policy", input),
   // Backend application version (injected via ldflags at release, default "dev").
@@ -566,6 +583,17 @@ export const api = {
     get<TaskChangeSet>(`/tasks/${encodeURIComponent(id)}/change-set`).then((r) => ({ ...r, files: arr(r.files) })),
   reviewTaskChange: (id: string, input: ReviewInput) =>
     post<VerificationRun>(`/tasks/${encodeURIComponent(id)}/review`, input),
+  // Packet tab (ANV-054): the deterministic Markdown packet. The backend caps
+  // the patch out, so the response stays small regardless of the change size.
+  taskReviewPacket: (id: string) => get<TaskReviewPacket>(`/tasks/${encodeURIComponent(id)}/review-packet`),
+  // Start intake: one task-bound conversation the intake agent writes the spec
+  // in. The caller navigates to `/chat?c=<id>`.
+  startTaskIntake: (taskId: string, title: string) =>
+    post<IntakeConversation>("/conversations", {
+      agent_key: "code_intake",
+      title,
+      task_id: Number(taskId),
+    }),
   setTaskDomain: (id: string, domain: TaskDomain) =>
     put<{ domain: TaskDomain }>(`/tasks/${encodeURIComponent(id)}/domain`, { domain }),
   // Verification evidence is a binary attachment behind the session token, so it

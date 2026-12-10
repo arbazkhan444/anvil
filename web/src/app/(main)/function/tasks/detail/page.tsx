@@ -64,6 +64,7 @@ import { FindingsTab } from "./_tabs/findings-tab";
 import { GraphTab } from "./_tabs/graph-tab";
 import { InterceptTab } from "./_tabs/intercept-tab";
 import { OverviewTab } from "./_tabs/overview-tab";
+import { PacketTab } from "./_tabs/packet-tab";
 import { ReportTab } from "./_tabs/report-tab";
 import { RetestsTab } from "./_tabs/retests-tab";
 import { SessionsTab } from "./_tabs/sessions-tab";
@@ -77,6 +78,7 @@ const TABS = [
   { value: "retests", label: t("Retests") },
   { value: "checks", label: t("Checks") },
   { value: "changes", label: t("Changes") },
+  { value: "packet", label: t("Packet") },
   { value: "assets", label: t("Test assets") },
   { value: "credentials", label: t("Credentials") },
   { value: "coverage", label: t("Asset coverage") },
@@ -574,10 +576,13 @@ function TaskDetailInner() {
           <RetestsTab key={id} taskId={id} />
         </TabsContent>
         <TabsContent value="checks" className="mt-0">
-          <ChecksTab key={id} taskId={id} />
+          <ChecksTab key={id} taskId={id} taskName={task?.name ?? ""} />
         </TabsContent>
         <TabsContent value="changes" className="mt-0">
           <ChangeSetTab key={id} taskId={id} />
+        </TabsContent>
+        <TabsContent value="packet" className="mt-0">
+          <PacketTab key={id} taskId={id} />
         </TabsContent>
         <TabsContent value="assets" className="mt-0">
           <AssetsTab taskId={id} />
