@@ -17,6 +17,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/sandbox"
 	"github.com/Autumn-27/artex/sidequestion"
 )
 
@@ -530,6 +531,37 @@ func (s *Server) conversationRunContext(id int64, busyKey string) (context.Conte
 	return ctx, cancel
 }
 
+// codeSandboxContext gives a coding conversation its own runner identity and
+// workspace under tasks/code-<conversation id>. The run carries no egress scope:
+// the runner denies anything the scope does not name, so a code conversation
+// starts with no network and can gain an allowlist later without touching the
+// loop. Deleting the sandbox after a turn keeps the files on the host.
+func (s *Server) codeSandboxContext(ctx context.Context, convID int64) (context.Context, func(), error) {
+	cleanup := func() {}
+	if s.sandboxMode != sandbox.ModeRequired {
+		return ctx, cleanup, nil
+	}
+	if err := s.checkSandboxReady(ctx); err != nil {
+		return ctx, cleanup, err
+	}
+	taskID := agent.CodeSandboxPrefix + strconv.FormatInt(convID, 10)
+	info := agent.SandboxRunInfo{
+		TaskID:  taskID,
+		TaskDir: filepath.Join(s.m.dir, "tasks", taskID),
+	}
+	client := s.sandboxClient
+	cleanup = func() {
+		// The turn context may already be cancelled. Delete stops the worker and
+		// removes its proxy/network; the workspace files stay on the host.
+		stop, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := client.Delete(stop, taskID); err != nil && !errors.Is(err, sandbox.ErrNotFound) {
+			log.Printf("[code] sandbox cleanup %s: %v", taskID, err)
+		}
+	}
+	return agent.WithSandboxRunInfo(ctx, info), cleanup, nil
+}
+
 func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelCauseFunc, c *db.Conversation, msg, busyKey string) {
 	defer func() {
 		cancel(agent.AbortChatTurnFinished)
@@ -582,6 +614,21 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 	}
 	if ctx.Err() != nil {
 		return
+	}
+	// A coding conversation runs inside its own runner sandbox so Bash and the
+	// file tools operate on one directory (tasks/code-<id>). Other agents keep
+	// their previous behavior; a failure here ends the turn instead of silently
+	// falling back to the panel host.
+	if c.AgentKey == agent.CodeAgentKey {
+		sandboxCtx, cleanup, err := s.codeSandboxContext(ctx, c.ID)
+		if err != nil {
+			finishReason = err.Error()
+			_, _ = s.m.pg.AppendConvActivity(c.ID, db.Activity{Worker: c.AgentKey, Kind: "text", IsError: true,
+				Summary: "(error: " + err.Error() + ")", Detail: err.Error()})
+			return
+		}
+		ctx = sandboxCtx
+		defer cleanup()
 	}
 	// precedence: the conversation agent's own binding → this conversation's pin → global.
 	ca := s.resolveChatAgent(c)

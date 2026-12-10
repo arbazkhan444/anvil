@@ -278,6 +278,10 @@ var builtinAgents = []builtinAgent{
 	// full pentest chain alone from recon to wrap-up, planning, executing and
 	// verifying by itself. Interactive shell is on by default.
 	{"pentest", "Penetration Testing", "assistant", "Solo pentest agent: single-handedly walks the full chain from recon → attack surface → deep exploitation → verification → wrap-up, with its own planning, execution, and adversarial verification.", nil, true, intp(0)},
+	// Code: built-in "coding" agent. Driven from the chat page, it works in a
+	// per-conversation sandbox workspace with Read/Write/Edit/Glob/Grep/Bash and
+	// proves its work with the repository's own build and test commands.
+	{"code", "Code", "assistant", "Senior coding agent: maps a repository, plans a minimal structural change, edits backend and frontend together, and proves the result with build, typecheck and tests.", nil, true, intp(3600)},
 }
 
 // seedBuiltins inserts the fixed built-in agents and their variable catalog (idempotent).

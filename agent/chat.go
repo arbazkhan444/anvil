@@ -136,6 +136,14 @@ type chatVars struct{ DataDir, Now string }
 
 const maxChatSessionID = 64
 
+// CodeAgentKey is the built-in "Code" assistant. Its conversations run inside a
+// per-conversation runner sandbox whose workspace is tasks/<CodeSandboxPrefix><id>,
+// so Read/Write/Edit and Bash see the same files.
+const CodeAgentKey = "code"
+
+// CodeSandboxPrefix prefixes that sandbox run id ("code-<conversation id>").
+const CodeSandboxPrefix = "code-"
+
 // validChatSessionID is the session-directory name contract. Production uses
 // "conv-" plus a decimal id; tests use hyphenated suffixes. Path separators
 // and ".." are rejected so Join cannot leave <workDir>/sessions.
@@ -201,6 +209,22 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 		}
 		sessionWorkDir = taskDir
 	}
+	// Coding conversations share the runner's per-conversation workspace with the
+	// file tools, the same way retests do. The panel path must be exactly
+	// <workDir>/tasks/code-<id>, the sandbox id must match, and only the built-in
+	// code agent may use this exception.
+	if info, ok := SandboxRunInfoFromContext(ctx); ok && strings.HasPrefix(info.TaskID, CodeSandboxPrefix) {
+		raw, isConversation := strings.CutPrefix(sessionID, "conv-")
+		id, err := strconv.ParseInt(raw, 10, 64)
+		taskID := CodeSandboxPrefix + raw
+		taskDir := filepath.Join(c.workDir, "tasks", taskID)
+		if agentKey != CodeAgentKey || !isConversation ||
+			err != nil || id <= 0 || strconv.FormatInt(id, 10) != raw ||
+			info.TaskID != taskID || info.TaskDir != taskDir {
+			return "", fmt.Errorf("invalid code workspace for session %q", sessionID)
+		}
+		sessionWorkDir = taskDir
+	}
 	// A run directory like the task ones, created the same way (makeRunDir).
 	makeRunDir(c.workDir, sessionWorkDir)
 	ctx = intercept.WithReviewWorkingDirectory(ctx, sessionWorkDir)
@@ -218,7 +242,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	}
 
 	systemPrompt := chatSystem(agentKey, c.workDir, sessionWorkDir)
-	if info, ok := SandboxRunInfoFromContext(ctx); ok && strings.HasPrefix(info.TaskID, "retest-") {
+	if info, ok := SandboxRunInfoFromContext(ctx); ok && (strings.HasPrefix(info.TaskID, "retest-") || strings.HasPrefix(info.TaskID, CodeSandboxPrefix)) {
 		systemPrompt += "\n**Sandbox paths**: Bash runs in /workspace, which is the same directory as the file-tool working directory above. Prefer relative paths when sharing files between Bash and file tools; their absolute path prefixes differ."
 	}
 	system, boundary := deferredSystem(systemPrompt, def)
