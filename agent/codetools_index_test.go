@@ -85,7 +85,10 @@ func seedCodeIndex(t *testing.T, d *db.DB, repoID int64, status string) {
 		{Kind: db.CodeEntitySymbol, Path: "src/main.go", Symbol: "Run", Language: "go", Line: 10},
 		{Kind: db.CodeEntitySymbol, Path: "src/main.go", Symbol: "Stop", Language: "go", Line: 20},
 		{Kind: db.CodeEntitySymbol, Path: "src/main.go", Symbol: "StartServer", Language: "go", Line: 30},
-	}, []db.NewCodeEdge{{FromPath: "src/main.go", Kind: "imports", ToRef: "fmt", Line: 3}}); err != nil {
+	}, []db.NewCodeEdge{
+		{FromPath: "src/main.go", Kind: "imports", ToRef: "fmt", Line: 3},
+		{FromPath: "src/main.go", Kind: "calls", ToRef: "Run", Line: 11},
+	}); err != nil {
 		t.Fatalf("ReplaceFileIndex: %v", err)
 	}
 	stats, err := json.Marshal(db.RepoIndexStats{Files: 1, Symbols: 3, Edges: 0, DurationMS: 7})
@@ -381,6 +384,37 @@ func TestSymbolDetailPG(t *testing.T) {
 		t.Fatalf("siblings = %v", out.Results[0].Siblings)
 	}
 	if res := callGuardTool(t, ts.symbolDetailTool(), `{"symbol":"Missing"}`); res.IsError || !strings.Contains(res.Flatten(), "no symbol matches") {
+		t.Fatalf("missing = %v %q", res.IsError, res.Flatten())
+	}
+}
+
+func TestFindReferencesPG(t *testing.T) {
+	d := testDB(t)
+	t.Cleanup(func() { _ = d.Close() })
+	repo := checksTestRepo(t, d, nil)
+	seedCodeIndex(t, d, repo.ID, db.IndexStatusDone)
+	task := indexTestTask(t, d, repo, "code", "abc123")
+	ts := NewToolSet(d.Exploration(task.ExplorationID), "code_worker")
+	ts.SetTaskID(task.ID)
+	ts.SetDB(d)
+
+	res := callGuardTool(t, ts.findReferencesTool(), `{"symbol":"Run"}`)
+	if res.IsError {
+		t.Fatalf("find_references: %s", res.Flatten())
+	}
+	var out struct {
+		Results []struct {
+			Path string `json:"path"`
+			Line int    `json:"line"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal([]byte(res.Flatten()), &out); err != nil {
+		t.Fatalf("parse: %v (%s)", err, res.Flatten())
+	}
+	if len(out.Results) != 1 || out.Results[0].Path != "src/main.go" || out.Results[0].Line != 11 {
+		t.Fatalf("results = %+v", out.Results)
+	}
+	if res := callGuardTool(t, ts.findReferencesTool(), `{"symbol":"Missing"}`); res.IsError || !strings.Contains(res.Flatten(), "no references found") {
 		t.Fatalf("missing = %v %q", res.IsError, res.Flatten())
 	}
 }

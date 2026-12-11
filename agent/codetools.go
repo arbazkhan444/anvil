@@ -110,7 +110,7 @@ func (t *ToolSet) CodeWorkerTools() []actool.CoreTool {
 // in PlannerTools/WorkerTools because the pentest catalogs have no repository;
 // both are side-effect free.
 func (t *ToolSet) CodeIndexTools() []actool.CoreTool {
-	return []actool.CoreTool{t.repoMapTool(), t.symbolSearchTool(), t.symbolDetailTool()}
+	return []actool.CoreTool{t.repoMapTool(), t.symbolSearchTool(), t.symbolDetailTool(), t.findReferencesTool()}
 }
 
 // CodeIntakeTools is the intake lane's repo-index surface: an intake
@@ -294,6 +294,48 @@ func (t *ToolSet) symbolDetailTool() actool.CoreTool {
 				})
 			}
 			return jsonResult(map[string]any{"results": results})
+		})
+}
+
+// findReferencesTool lists recorded call sites (Go call expressions) of an
+// exact symbol, so a worker can judge the blast radius before changing it.
+func (t *ToolSet) findReferencesTool() actool.CoreTool {
+	return readTool("find_references",
+		"List the indexed call sites of an exact symbol: file:line where it is called. Purpose: estimate the blast radius before changing a definition. Only Go call expressions are recorded today; imports are not references. Read-only.",
+		obj(map[string]any{"symbol": str("exact symbol name (1–200 characters)")}, "symbol"),
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+			var a struct {
+				Symbol string `json:"symbol"`
+			}
+			if err := json.Unmarshal(in, &a); err != nil {
+				return actool.Errorf("invalid input: " + err.Error()), nil
+			}
+			symbol := strings.TrimSpace(a.Symbol)
+			if symbol == "" {
+				return actool.Errorf("symbol is required"), nil
+			}
+			if utf8.RuneCountInString(symbol) > symbolSearchMaxChars {
+				return actool.Errorf(fmt.Sprintf("symbol must be %d characters or fewer", symbolSearchMaxChars)), nil
+			}
+			repoID, _, _, _, refusal, err := t.codeIndexState(ctx)
+			if err != nil {
+				return actool.Errorf("find_references: " + err.Error()), nil
+			}
+			if refusal != "" {
+				return actool.Errorf(refusal), nil
+			}
+			refs, err := t.pg.FindReferences(ctx, repoID, symbol, 100)
+			if err != nil {
+				return actool.Errorf("find_references: " + err.Error()), nil
+			}
+			if len(refs) == 0 {
+				return actool.Text("no references found"), nil
+			}
+			out := make([]map[string]any, 0, len(refs))
+			for _, r := range refs {
+				out = append(out, map[string]any{"path": r.Path, "line": r.Line})
+			}
+			return jsonResult(map[string]any{"results": out})
 		})
 }
 

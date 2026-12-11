@@ -31,7 +31,7 @@ Source of truth for tickets: [DESIGN.md](DESIGN.md) §19. Update this file as wo
 | Repo map + entity search API | Done | `GET /api/repos/{id}/map`, `GET /api/code/entities` |
 | Dashboard code widgets | Done | `GET /api/code/stats` (open tasks, specs draft, checks pass/total, indexed repos); code-mode overview row; pentest-only widgets (traffic/findings/asset nodes/status codes) hidden in code mode; sidebar labels Work/Runtime |
 | Specs standalone detail | Remaining | List + approve exist; edits still happen in the task Checks tab |
-| symbol_detail / find_references tools | Partial | `symbol_detail` (exact symbol + file imports + siblings) shipped for planner/worker/intake; `find_references` still needs call-edge parsing (only imports are stored) |
+| symbol_detail / find_references tools | Done (Go refs) | `symbol_detail` (exact symbol + file imports + siblings) and `find_references` (Go call edges; TS/Py store imports only) for planner/worker/intake; live: `Hello` referenced at main.go:11 |
 | Branding polish | Done | Sidebar groups Work/Runtime; code-mode nav hides pentest pages; hidden legacy pages keep their own strings |
 
 ## P7 — Ship it & retire pentest

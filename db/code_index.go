@@ -660,3 +660,32 @@ func (d *DB) SymbolDetail(ctx context.Context, repoID int64, symbol, path string
 	}
 	return out, nil
 }
+
+// CodeReference is one call site of a symbol.
+type CodeReference struct {
+	Path string `json:"path"`
+	Line int    `json:"line"`
+}
+
+// FindReferences returns up to limit call sites recorded for symbol.
+func (d *DB) FindReferences(ctx context.Context, repoID int64, symbol string, limit int) ([]CodeReference, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	rows, err := d.QueryContext(ctx, `SELECT from_path, line FROM code_edges
+		WHERE repo_id = $1 AND kind = 'calls' AND to_ref = $2
+		ORDER BY from_path, line LIMIT $3`, repoID, symbol, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []CodeReference
+	for rows.Next() {
+		var r CodeReference
+		if err := rows.Scan(&r.Path, &r.Line); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}

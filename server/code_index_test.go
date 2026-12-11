@@ -77,19 +77,32 @@ func (ws *widgetList[T]) Add(v T) {}
 			t.Fatalf("go entity = %+v, want language go, line and path set", e)
 		}
 	}
-	if got, want := codeIndexEdgeRefs(edges), []string{"example.test/demo/sub", "fmt"}; !slices.Equal(got, want) {
+	var imports, calls []db.NewCodeEdge
+	for _, e := range edges {
+		if e.FromPath != "demo/widget.go" {
+			t.Fatalf("go edge = %+v, want the file as source", e)
+		}
+		switch e.Kind {
+		case db.CodeEdgeImports:
+			imports = append(imports, e)
+		case db.CodeEdgeCalls:
+			calls = append(calls, e)
+		}
+	}
+	if got, want := codeIndexEdgeRefs(imports), []string{"example.test/demo/sub", "fmt"}; !slices.Equal(got, want) {
 		t.Fatalf("go import edges = %v, want %v", got, want)
 	}
 	var lines []int
-	for _, e := range edges {
-		if e.Kind != db.CodeEdgeImports || e.FromPath != "demo/widget.go" {
-			t.Fatalf("go edge = %+v, want an import from the file", e)
-		}
+	for _, e := range imports {
 		lines = append(lines, e.Line)
 	}
 	sort.Ints(lines)
 	if !slices.Equal(lines, []int{4, 5}) {
 		t.Fatalf("go import lines = %v, want 4 and 5", lines)
+	}
+	// fmt.Sprint(w.Name) records a call edge; composite literals do not.
+	if got, want := codeIndexEdgeRefs(calls), []string{"Sprint"}; !slices.Equal(got, want) {
+		t.Fatalf("go call edges = %v, want %v", got, want)
 	}
 }
 
@@ -375,8 +388,10 @@ func TestCodeIndexRepoRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("indexRepo: %v", err)
 	}
-	if stats.Files != 5 || stats.Symbols != 4 || stats.Edges != 3 {
-		t.Fatalf("stats = %+v, want 5 files, 4 symbols, 3 edges", stats)
+	// 3 import edges (fmt + two TS imports) plus 2 Go call edges in main.go
+	// (fmt.Println, hello).
+	if stats.Files != 5 || stats.Symbols != 4 || stats.Edges != 5 {
+		t.Fatalf("stats = %+v, want 5 files, 4 symbols, 5 edges", stats)
 	}
 
 	counts, err := m.pg.RepoEntityCounts(ctx, repo.ID)
@@ -443,8 +458,10 @@ func extra() {}
 		t.Fatal(err)
 	}
 	stats, err = indexRepo(ctx, m.pg, repo.ID, root)
-	if err != nil || stats.Files != 4 || stats.Edges != 1 {
-		t.Fatalf("fourth indexRepo = %+v, %v, want 4 files and 1 edge", stats, err)
+	// Deleting web/app.ts drops its two imports; main.go keeps its import and
+	// its two call edges.
+	if err != nil || stats.Files != 4 || stats.Edges != 3 {
+		t.Fatalf("fourth indexRepo = %+v, %v, want 4 files and 3 edges", stats, err)
 	}
 	if hits, err := m.pg.SearchCodeEntities(ctx, repo.ID, "boot", 10); err != nil || len(hits) != 0 {
 		t.Fatalf("search boot after delete = %+v, %v, want nothing", hits, err)

@@ -741,10 +741,37 @@ func parseGoIndex(relPath string, src []byte) ([]db.NewCodeEntity, []db.NewCodeE
 				}
 				entities = append(entities, symbolEntity("go", relPath, id.Name, line))
 			}
+		case *ast.CallExpr:
+			// Call edges let find_references answer "who calls this symbol".
+			if name := goCallName(x.Fun); name != "" {
+				edges = append(edges, db.NewCodeEdge{
+					FromPath: relPath, Kind: db.CodeEdgeCalls, ToRef: name,
+					Line: fset.Position(x.Pos()).Line,
+				})
+			}
 		}
 		return true
 	})
 	return entities, edges
+}
+
+// goCallName returns the symbol a call expression names: Foo() -> Foo,
+// recv.Foo() -> Foo, generic instantiation G[T]() -> G. A function literal or a
+// complex expression returns "".
+func goCallName(expr ast.Expr) string {
+	switch e := expr.(type) {
+	case *ast.Ident:
+		return e.Name
+	case *ast.SelectorExpr:
+		if e.Sel != nil {
+			return e.Sel.Name
+		}
+	case *ast.IndexExpr:
+		return goCallName(e.X)
+	case *ast.IndexListExpr:
+		return goCallName(e.X)
+	}
+	return ""
 }
 
 // goReceiverName renders a method receiver's base type: *T, T[P] and (T) all
