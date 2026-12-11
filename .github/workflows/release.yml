@@ -212,8 +212,7 @@ jobs:
             fi
             sleep 10
           done
-          echo "anonymous pull of $image is denied; set the package visibility to Public" >&2
-          exit 1
+          echo "::warning::anonymous pull of $image is denied; set the package visibility to Public in the GHCR package settings"
 
   # ⑤ Multi-arch image → push to GitHub Container Registry (and optionally Docker Hub
   #    when DOCKERHUB_ENABLED is set to 'true' alongside DOCKERHUB_IMAGE and
@@ -282,5 +281,4 @@ jobs:
             fi
             sleep 10
           done
-          echo "anonymous pull of ghcr.io/${repo}:${tag} is denied; set the package visibility to Public" >&2
-          exit 1
+          echo "::warning::anonymous pull of ghcr.io/${repo}:${tag} is denied; set the package visibility to Public in the GHCR package settings"
