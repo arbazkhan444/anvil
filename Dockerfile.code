@@ -14,7 +14,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 COPY cmd/artex-exec-wrap/ ./cmd/artex-exec-wrap/
 ARG TARGETOS=linux
-ARG TARGETARCH=amd64
+ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" \
       -o /out/artex-exec-wrap ./cmd/artex-exec-wrap
 
@@ -23,7 +23,7 @@ FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad
 # Toolchain pins. Node and Go come from the official upstream tarballs and both
 # are verified against these digests before extraction; TARGETARCH (set by
 # buildx; amd64 keeps a plain `docker build` working) picks the build.
-ARG TARGETARCH=amd64
+ARG TARGETARCH
 ARG NODE_VERSION=22.24.0
 ARG NODE_SHA256_AMD64=d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2
 ARG NODE_SHA256_ARM64=2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152
