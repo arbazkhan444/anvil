@@ -840,6 +840,7 @@ func (t *ToolSet) graphOverviewDataFor(ctx context.Context, planning bool) map[s
 			}
 			if co, err := t.pg.CheckoutByTask(ctx, strconv.FormatInt(t.taskID, 10)); err == nil && co != nil {
 				out["checkout"] = map[string]any{"branch": co.Branch, "head_sha": co.HeadSHA, "status": co.Status}
+				t.codeIndexOverview(ctx, co.RepoID, out)
 			}
 			// The newest verification runs, so the planner can see a failed
 			// reviewer verdict (kind=manual, target=reviewer, note in summary) and
@@ -868,6 +869,41 @@ func (t *ToolSet) graphOverviewDataFor(ctx context.Context, planning bool) map[s
 		}
 	}
 	return out
+}
+
+// codeIndexOverview folds the repo index summary and the repo's top
+// conventions into the situational snapshot. It is best-effort: an unindexed
+// repo or any database error simply leaves the keys out — the planner still
+// has the checkout. Two queries beyond the caller's checkout lookup.
+func (t *ToolSet) codeIndexOverview(ctx context.Context, repoID int64, out map[string]any) {
+	if t.pg == nil || repoID <= 0 || out == nil {
+		return
+	}
+	status, indexedAt, raw, err := t.pg.RepoIndexState(ctx, repoID)
+	if err != nil || status != db.IndexStatusDone {
+		return
+	}
+	var stats db.RepoIndexStats
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &stats) // bad JSON leaves zeros; the prefetch never fails on it
+	}
+	index := map[string]any{
+		"status":  status,
+		"files":   stats.Files,
+		"symbols": stats.Symbols,
+		"edges":   stats.Edges,
+	}
+	if indexedAt != nil {
+		index["indexed_at"] = indexedAt.UTC().Format(time.RFC3339)
+	}
+	out["code_index"] = index
+	if mem, err := t.pg.ProjectMemory(ctx, repoID, 8); err == nil && len(mem) > 0 {
+		conventions := make([]map[string]any, 0, len(mem))
+		for _, m := range mem {
+			conventions = append(conventions, map[string]any{"text": m.Text, "source": m.Source})
+		}
+		out["conventions"] = conventions
+	}
 }
 
 func inheritedMap(m map[string]any, sourceTaskID int64) map[string]any {

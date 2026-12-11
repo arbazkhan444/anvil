@@ -220,6 +220,25 @@ func chatTaskWorkspace(ctx context.Context) (string, bool) {
 	return dir, ok && strings.TrimSpace(dir) != ""
 }
 
+// chatTaskIDKey lets a task-bound chat conversation bind its tools (repo_map,
+// symbol_search) to the conversation's task, which the ToolAugment hook cannot
+// see otherwise (chat runs carry no task in RunInfo).
+type chatTaskIDKey struct{}
+
+// WithChatTaskID attaches the conversation's task id to the run context.
+func WithChatTaskID(ctx context.Context, id int64) context.Context {
+	return context.WithValue(ctx, chatTaskIDKey{}, id)
+}
+
+// ChatTaskID returns the task bound to a chat run, or 0.
+func ChatTaskID(ctx context.Context) int64 {
+	id, _ := ctx.Value(chatTaskIDKey{}).(int64)
+	if id < 0 {
+		return 0
+	}
+	return id
+}
+
 // taskWorkspaceInside reports whether dir is a task directory under
 // <workDir>/tasks, so a context value can never point the file tools elsewhere.
 func taskWorkspaceInside(workDir, dir string) bool {

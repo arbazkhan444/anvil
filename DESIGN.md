@@ -124,6 +124,14 @@ flowchart LR
 
 ---
 
+### 5.1a Code index (ANV-060..061)
+
+`code_entities` (file/symbol/package/test/route/component/module; repo, path, symbol, language, line, digest) and `code_edges` (imports/calls/tests/extends). The indexer walks the repo host path (skips vendor/build trees, hidden dirs, binaries, >1 MiB; cap 50k files), hashes files for incremental re-parse, and parses Go with `go/ast` plus TS/JS and Python with a regex pass; imports become edges, packages derive from go.mod/package.json. `repos.index_status/indexed_at/index_stats` hold the last run. API: `POST /api/repos/{id}/index` (202 job), `GET /api/repos/{id}/index`.
+
+`project_memory` (convention/decision/gotcha/ownership; repo, text, source, confidence) is filled from AGENTS.md, CLAUDE.md, CONTRIBUTING.md, README.md and bounded `docs/**.md`, extracting headings/bullets with rule keywords; `POST /api/repos/{id}/memory/refresh` and `GET /api/repos/{id}/memory`. Code tools read the index (`repo_map`, `symbol_search`); the planner prefetch folds the index summary and top conventions into `graph_overview`.
+
+MCP configs import from the common `mcpServers` and OpenCode `mcp` shapes (`POST /api/mcp/import`); stdio entries still need a runner profile.
+
 ## 5. Domain model mapping
 
 | ARTEX concept | ANVIL concept | Notes |
@@ -603,7 +611,7 @@ New:
 |---|---|---|
 | GET/POST | `/api/repos` | list/create repos (path validated) |
 | POST | `/api/repos/clone` | start a clone job (`{url,name?}` → 202 job id) |
-| GET | `/api/repos/clone/{job}` | clone job status (`queued/running/done/error`) |
+| GET | `/api/clones/{job}` | clone job status (`queued/running/done/error`) |
 | POST | `/api/repos/{id}/index` | rebuild the code index |
 | GET | `/api/repos/{id}/map` | repo map for UI/agents |
 | GET/POST | `/api/specs`, `/api/specs/{id}` | read/update spec |
@@ -742,7 +750,7 @@ Scope: create/remove a local clone + branch per task; record `task_checkouts`; r
 Acceptance: two tasks get isolated clones on `anvil/<task-id>`; deleting a task removes the clone and marks the row abandoned; the source repo is untouched.
 
 **ANV-014 — Repo clone job (M)**
-Scope: `POST /api/repos/clone` + `GET /api/repos/clone/{job}`, in-memory job registry, https-only URL policy with an exact host allowlist, 15 min timeout, partial cleanup, repo row on success.
+Scope: `POST /api/repos/clone` + `GET /api/clones/{job}`, in-memory job registry, https-only URL policy with an exact host allowlist, 15 min timeout, partial cleanup, repo row on success.
 Acceptance: a public repo clones into `ANVIL_CLONE_ROOT`; a rejected URL and a failed clone record the exact error.
 
 **ANV-015 — Workspace file browser for code tasks (S)**

@@ -28,7 +28,7 @@ func TestCodePlannerTools(t *testing.T) {
 		"graph_overview", "list_facts", "node_detail", "expand_digest", "knowledge_lookup",
 		"list_goals", "add_intent", "prove_goal", "goal_met", "report_planning_wait",
 		"list_planning_continuations", "kill_work", "steer_work", "get_worker_output",
-		"get_worker_trace", "search_all_worker_traces",
+		"get_worker_trace", "search_all_worker_traces", "repo_map", "symbol_search",
 	}
 	for _, name := range want {
 		if !got[name] {
@@ -57,7 +57,7 @@ func TestCodeWorkerTools(t *testing.T) {
 	want := []string{
 		"get_intent_context", "record_fact", "node_detail", "list_facts",
 		"get_worker_trace", "search_all_worker_traces", "task_brief",
-		"run_checks", "record_verification",
+		"run_checks", "record_verification", "repo_map", "symbol_search",
 	}
 	for _, name := range want {
 		if !got[name] {

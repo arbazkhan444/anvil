@@ -190,6 +190,16 @@ func renderOverviewSections(data map[string]any, env dataEnvelope) string {
 		}
 	}
 	var b strings.Builder
+	// Repo-extracted conventions are untrusted text: move them under a frame.
+	if convRaw, ok := rest["conventions"]; ok {
+		delete(rest, "conventions")
+		if conv, ok := convRaw.([]map[string]any); ok && len(conv) > 0 {
+			if js, err := json.Marshal(conv); err == nil {
+				b.WriteString("\n\n")
+				b.WriteString(env.wrap("conventions", string(js)))
+			}
+		}
+	}
 	for _, sec := range []struct {
 		head string
 		v    map[string]any

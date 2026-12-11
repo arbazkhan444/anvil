@@ -211,6 +211,16 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 		// writes the bound task's spec. No tools row — bound by agent key here.
 		if agentKey == agent.CodeIntakeKey {
 			extra = append(extra, intakeTools(pg)...)
+			// The code index tools (repo_map, symbol_search) need the DB and the
+			// conversation's task; task runs carry it in RunInfo, chat runs in ctx.
+			tsx := agent.NewToolSet(nil, "")
+			tsx.SetDB(pg)
+			if ri := agent.RunInfoFrom(ctx); ri.TaskID > 0 {
+				tsx.SetTaskID(ri.TaskID)
+			} else if id := agent.ChatTaskID(ctx); id > 0 {
+				tsx.SetTaskID(id)
+			}
+			extra = append(extra, tsx.CodeIntakeTools()...)
 		}
 
 		cleanup := func() {

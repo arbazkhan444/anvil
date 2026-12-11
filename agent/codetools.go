@@ -10,10 +10,17 @@ package agent
 // gating and description stay defined in exactly one place.
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
 
 	actool "github.com/Autumn-27/norma/tool"
+	"github.com/arbaz-wft/anvil/db"
 )
 
 // IsCodePlannerKey reports whether key selects the code-domain planner lane.
@@ -42,6 +49,8 @@ var codePlannerToolNames = []string{
 	"get_worker_output",
 	"get_worker_trace",
 	"search_all_worker_traces",
+	"repo_map",
+	"symbol_search",
 }
 
 // codeWorkerToolNames is the execution surface of one work item: its intent
@@ -56,6 +65,8 @@ var codeWorkerToolNames = []string{
 	"get_worker_trace",
 	"search_all_worker_traces",
 	"task_brief",
+	"repo_map",
+	"symbol_search",
 }
 
 // toolsByName keeps the tools of base whose names are listed, in base order, so
@@ -75,9 +86,11 @@ func toolsByName(base []actool.CoreTool, names []string) []actool.CoreTool {
 }
 
 // CodePlannerTools is the code-domain planner's tool set: an allowlist of the
-// pentest planner's graph and planning tools.
+// pentest planner's graph and planning tools, plus the read-only repo-index
+// tools every code lane shares.
 func (t *ToolSet) CodePlannerTools() []actool.CoreTool {
-	return toolsByName(t.PlannerTools(), codePlannerToolNames)
+	out := toolsByName(t.PlannerTools(), codePlannerToolNames)
+	return append(out, t.CodeIndexTools()...)
 }
 
 // CodeWorkerTools is the code-domain worker's tool set: intent/fact/trace tools
@@ -88,7 +101,208 @@ func (t *ToolSet) CodePlannerTools() []actool.CoreTool {
 func (t *ToolSet) CodeWorkerTools() []actool.CoreTool {
 	out := toolsByName(t.WorkerTools(), codeWorkerToolNames)
 	out = append(out, t.listFacts(), t.runChecksTool(), t.recordVerificationTool())
-	return out
+	return append(out, t.CodeIndexTools()...)
+}
+
+// CodeIndexTools is the read-only repo-index pair over the current task's
+// checked-out repository: repo_map (status, counts, packages, a symbol sample,
+// conventions) and symbol_search (symbol/path lookup). Built here rather than
+// in PlannerTools/WorkerTools because the pentest catalogs have no repository;
+// both are side-effect free.
+func (t *ToolSet) CodeIndexTools() []actool.CoreTool {
+	return []actool.CoreTool{t.repoMapTool(), t.symbolSearchTool()}
+}
+
+// CodeIntakeTools is the intake lane's repo-index surface: an intake
+// conversation grounds its spec in the same indexed checkout, so server
+// assembly appends this pair to the conversation's tools.
+func (t *ToolSet) CodeIntakeTools() []actool.CoreTool { return t.CodeIndexTools() }
+
+// Bounds of the repo-index tools. Both list a sample, never the whole index:
+// the map orients a model, and a specific name goes through symbol_search.
+const (
+	repoMapDefaultSymbols  = 20
+	repoMapMaxSymbols      = 50
+	repoMapPackageLimit    = 100
+	repoMapConventionLimit = 10
+
+	symbolSearchDefault  = 20
+	symbolSearchMax      = 50
+	symbolSearchMaxChars = 200
+)
+
+// clampToolRange bounds an optional count: zero/negative means the default, and
+// an explicit value is clamped into [lo, hi].
+func clampToolRange(n, def, lo, hi int) int {
+	if n <= 0 {
+		return def
+	}
+	if n < lo {
+		return lo
+	}
+	if n > hi {
+		return hi
+	}
+	return n
+}
+
+// codeIndexState resolves the current task's checkout and repo index state for
+// repo_map/symbol_search. A non-empty refusal is the model-facing error text
+// (no checkout, or the repo was never indexed); err is a database failure.
+func (t *ToolSet) codeIndexState(ctx context.Context) (repoID int64, status string, indexedAt *time.Time, stats json.RawMessage, refusal string, err error) {
+	if t.pg == nil || t.taskID <= 0 {
+		return 0, "", nil, nil, "no repo checkout for this task", nil
+	}
+	co, err := t.pg.CheckoutByTask(ctx, strconv.FormatInt(t.taskID, 10))
+	if err != nil {
+		return 0, "", nil, nil, "", fmt.Errorf("load task checkout: %w", err)
+	}
+	if co == nil {
+		return 0, "", nil, nil, "no repo checkout for this task", nil
+	}
+	status, indexedAt, stats, err = t.pg.RepoIndexState(ctx, co.RepoID)
+	if err != nil {
+		return 0, "", nil, nil, "", fmt.Errorf("load repo index state: %w", err)
+	}
+	if status == db.IndexStatusNever {
+		return 0, "", nil, nil, "repo is not indexed yet (status: " + status + "); ask the operator to index it", nil
+	}
+	return co.RepoID, status, indexedAt, stats, "", nil
+}
+
+// repoMapTool is the compact repository map: index status/counts, packages, a
+// bounded symbol sample and the repo's recorded conventions. Read-only.
+func (t *ToolSet) repoMapTool() actool.CoreTool {
+	return readTool("repo_map",
+		"Read a compact map of the repository checked out for this task: what the code index holds (status, file/symbol counts), its packages, a sample of symbols with file:line, and the repository's recorded conventions. Purpose: orient before planning or editing without walking the whole tree. Symbols are capped; use symbol_search for a specific name. Read-only.",
+		obj(map[string]any{
+			"max_symbols": intp("maximum symbols to include (default 20, maximum 50)"),
+		}),
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+			var a struct {
+				MaxSymbols int `json:"max_symbols"`
+			}
+			if len(in) > 0 {
+				_ = json.Unmarshal(in, &a)
+			}
+			maxSymbols := clampToolRange(a.MaxSymbols, repoMapDefaultSymbols, 1, repoMapMaxSymbols)
+			repoID, status, indexedAt, rawStats, refusal, err := t.codeIndexState(ctx)
+			if err != nil {
+				return actool.Errorf("repo_map: " + err.Error()), nil
+			}
+			if refusal != "" {
+				return actool.Errorf(refusal), nil
+			}
+			counts, err := t.pg.RepoEntityCounts(ctx, repoID)
+			if err != nil {
+				return actool.Errorf("repo_map: " + err.Error()), nil
+			}
+			if counts == nil {
+				counts = map[string]int{}
+			}
+			packages, err := t.pg.RepoEntities(ctx, repoID, db.CodeEntityPackage, repoMapPackageLimit)
+			if err != nil {
+				return actool.Errorf("repo_map: " + err.Error()), nil
+			}
+			symbols, err := t.pg.RepoEntities(ctx, repoID, db.CodeEntitySymbol, maxSymbols)
+			if err != nil {
+				return actool.Errorf("repo_map: " + err.Error()), nil
+			}
+			conventions, err := t.pg.ProjectMemory(ctx, repoID, repoMapConventionLimit)
+			if err != nil {
+				return actool.Errorf("repo_map: " + err.Error()), nil
+			}
+			index := map[string]any{"status": status, "stats": map[string]any{}}
+			if len(rawStats) > 0 {
+				var stats map[string]any
+				if json.Unmarshal(rawStats, &stats) == nil && stats != nil {
+					index["stats"] = stats
+				}
+			}
+			if indexedAt != nil {
+				index["indexed_at"] = indexedAt.UTC().Format(time.RFC3339)
+			} else {
+				index["indexed_at"] = nil
+			}
+			packageList := make([]map[string]any, 0, len(packages))
+			for _, p := range packages {
+				packageList = append(packageList, map[string]any{"path": p.Path, "language": p.Language})
+			}
+			symbolList := make([]map[string]any, 0, len(symbols))
+			for _, s := range symbols {
+				symbolList = append(symbolList, map[string]any{"symbol": s.Symbol, "path": s.Path, "line": s.Line, "kind": s.Kind})
+			}
+			conventionList := make([]map[string]any, 0, len(conventions))
+			for _, c := range conventions {
+				conventionList = append(conventionList, map[string]any{"text": c.Text, "source": c.Source})
+			}
+			return jsonResult(map[string]any{
+				"repo_id":     repoID,
+				"index":       index,
+				"counts":      counts,
+				"packages":    packageList,
+				"symbols":     symbolList,
+				"conventions": conventionList,
+			})
+		})
+}
+
+// symbolSearchTool looks up indexed symbols (and paths) by text, over the same
+// checked-out repository. Read-only.
+func (t *ToolSet) symbolSearchTool() actool.CoreTool {
+	return readTool("symbol_search",
+		"Search the repository's code index for symbols whose name or path contains the query (case-insensitive). Purpose: locate a definition before reading or editing instead of grepping the tree. Returns symbol rows only (kind, file:line, language); path matches help rank. Read-only.",
+		obj(map[string]any{
+			"query": str("text to match against symbol names and paths (case-insensitive, 1–200 characters)"),
+			"limit": intp("maximum results (default 20, maximum 50)"),
+		}, "query"),
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+			var a struct {
+				Query string `json:"query"`
+				Limit int    `json:"limit"`
+			}
+			if err := json.Unmarshal(in, &a); err != nil {
+				return actool.Errorf("invalid input: " + err.Error()), nil
+			}
+			query := strings.TrimSpace(a.Query)
+			if query == "" {
+				return actool.Errorf("query is required"), nil
+			}
+			if utf8.RuneCountInString(query) > symbolSearchMaxChars {
+				return actool.Errorf(fmt.Sprintf("query must be %d characters or fewer", symbolSearchMaxChars)), nil
+			}
+			limit := clampToolRange(a.Limit, symbolSearchDefault, 1, symbolSearchMax)
+			repoID, _, _, _, refusal, err := t.codeIndexState(ctx)
+			if err != nil {
+				return actool.Errorf("symbol_search: " + err.Error()), nil
+			}
+			if refusal != "" {
+				return actool.Errorf(refusal), nil
+			}
+			// Path matches (file/package rows) only help rank; a symbol search
+			// returns symbol rows, so ask for a wider window and filter.
+			rows, err := t.pg.SearchCodeEntities(ctx, repoID, query, 100)
+			if err != nil {
+				return actool.Errorf("symbol_search: " + err.Error()), nil
+			}
+			results := make([]map[string]any, 0, limit)
+			for _, e := range rows {
+				if e.Kind != db.CodeEntitySymbol {
+					continue
+				}
+				results = append(results, map[string]any{
+					"symbol": e.Symbol, "kind": e.Kind, "path": e.Path,
+					"line": e.Line, "language": e.Language,
+				})
+				if len(results) >= limit {
+					break
+				}
+			}
+			if len(results) == 0 {
+				return actool.Text("no symbols match"), nil
+			}
+			return jsonResult(map[string]any{"results": results})
+		})
 }
 
 // defaultReadOnlyTools keeps only the inspection file tools of the confined

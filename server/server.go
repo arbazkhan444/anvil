@@ -943,8 +943,13 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/repos", perm.Authenticated, s.listRepos)
 	s.handle(mux, "POST /api/repos", perm.Authenticated, s.createRepo)
 	s.handle(mux, "POST /api/repos/clone", perm.Authenticated, s.cloneRepo)
-	s.handle(mux, "GET /api/repos/clone/{job}", perm.Authenticated, s.getRepoCloneJob)
+	s.handle(mux, "GET /api/clones/{job}", perm.Authenticated, s.getRepoCloneJob)
 	s.handle(mux, "GET /api/repos/{id}", perm.Authenticated, s.getRepo)
+	s.handle(mux, "POST /api/repos/{id}/index", perm.Authenticated, s.startRepoIndex)
+	s.handle(mux, "GET /api/repos/{id}/index", perm.Authenticated, s.getRepoIndex)
+	s.handle(mux, "POST /api/repos/{id}/memory/refresh", perm.Authenticated, s.refreshRepoMemory)
+	s.handle(mux, "GET /api/repos/{id}/memory", perm.Authenticated, s.listRepoMemory)
+	s.handle(mux, "POST /api/mcp/import", perm.Authenticated, s.importMCPConfig)
 	s.handle(mux, "DELETE /api/repos/{id}", perm.Authenticated, s.deleteRepo)
 
 	// company system

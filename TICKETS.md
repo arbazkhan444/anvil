@@ -22,6 +22,15 @@ Source of truth for tickets: [DESIGN.md](DESIGN.md) §19. Update this file as wo
 | ANV-023 Repo-aware prefetch | Deferred to P4/P6 | Needs `tasks.domain` (ANV-040) and the repo index (ANV-060); no specs/checks tables yet |
 | ANV-024 Chat code path hardening | Done | Network removal retries on active endpoints; delete cleans the conversation sandbox; verified normal turn and delete-while-running leave no worker/network |
 
+## P6 — Whole-project mind
+
+| Ticket | Status | Notes |
+|---|---|---|
+| ANV-060 Tree-sitter index | Done | code_entities/code_edges + repo index state (0035); Go AST + TS/Py regex, imports, packages, incremental by sha256; `POST /api/repos/{id}/index` job + GET; live: 4 files, 8 symbols, 3 edges |
+| ANV-061 `repo_map`/`symbol_search` tools | Done | Read-only tools (task checkout → repo index), code planner/worker/intake allowlists, prefetch `code_index` + `conventions`; conventions framed as untrusted; live: intake agent called repo_map and got files 4 / symbols 8 / edges 3 |
+| ANV-062 Conventions memory | Done | `project_memory` + Markdown extraction (AGENTS/CLAUDE/CONTRIBUTING/README/docs, rule keywords, 80 cap); refresh/list API + index hook; live: 4 conventions from AGENTS.md |
+| ANV-063 MCP import | Done | `POST /api/mcp/import` accepts mcpServers + opencode shapes, normalizes into the MCP registry, per-entry skips, 20 cap; live import of a remote server |
+
 ## P5 — Intake, spec, review
 
 | Ticket | Status | Notes |
@@ -62,7 +71,7 @@ Source of truth for tickets: [DESIGN.md](DESIGN.md) §19. Update this file as wo
 | ANV-011 Extra binds in the runner | Done | `ExecRequest.repo_path`, shared `repopath.Validate`, read-only same-path mount, unit tests |
 | ANV-012 Repo CRUD + validation | Done (API only, no UI page yet) | `db/migrations/0030_repos.sql`, `/api/repos`, `ValidateRepoPath`; create 201, outside-root 400 verified |
 | ANV-013 Checkout lifecycle | Done | Local clone at `tasks/<id>`, branch `anvil/<id>`, `task_checkouts` row; POST 201, duplicate 409, DELETE removes the clone and marks abandoned; clone owned by the executor |
-| ANV-014 Repo clone job | Done | https-only URL policy with exact host allowlist, in-memory job registry, 15 min timeout, partial cleanup, repo row; routes `/api/repos/clone` + `/api/repos/clone/{job}` |
+| ANV-014 Repo clone job | Done | https-only URL policy with exact host allowlist, in-memory job registry, 15 min timeout, partial cleanup, repo row; routes `/api/repos/clone` + `/api/clones/{job}` |
 | ANV-015 Workspace browser for code tasks | Done | `task_id` root on all workspace calls, `changed` list, executor-owned writes, commit endpoint (`POST /api/tasks/{id}/checkout/commit`), Workspace page banner + changed section + commit dialog. E2E: write → `changed ??` → commit → new head → clean tree; UI commit toast `Committed 22f14e2`, changed count 0 |
 
 ## Follow-ups found during the work

@@ -678,6 +678,7 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 	// the real repository. Only the read-only intake agent can reach it.
 	if c.AgentKey == agent.CodeIntakeKey && c.TaskID != nil && *c.TaskID > 0 {
 		ctx = agent.WithChatTaskWorkspace(ctx, filepath.Join(s.m.dir, "tasks", strconv.FormatInt(*c.TaskID, 10)))
+		ctx = agent.WithChatTaskID(ctx, *c.TaskID)
 	}
 	// precedence: the conversation agent's own binding → this conversation's pin → global.
 	ca := s.resolveChatAgent(c)
