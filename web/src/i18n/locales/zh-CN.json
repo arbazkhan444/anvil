@@ -2939,5 +2939,13 @@
   "Approved at {time}": "批准于 {time}",
   "Open task": "打开任务",
   "Spec approved. It is now the task's contract.": "规格已批准，现已成为该任务的契约。",
-  "Failed to approve the spec: {error}": "批准规格失败：{error}"
+  "Failed to approve the spec: {error}": "批准规格失败：{error}",
+  "Work": "工作",
+  "Runtime": "运行时",
+  "Open tasks": "进行中的任务",
+  "Specs to approve": "待批准的规格",
+  "Checks pass rate": "检查通过率",
+  "Indexed repos": "已索引仓库",
+  "Code overview": "代码总览",
+  "Code stats unavailable": "代码统计不可用"
 }

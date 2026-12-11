@@ -29,8 +29,8 @@ Source of truth for tickets: [DESIGN.md](DESIGN.md) §19. Update this file as wo
 | Repos page | Done | `/repos`: add/clone (job polling), index status + rebuild, map dialog (packages, files, symbol search), memory dialog; sidebar entry |
 | Specs page | Done | `/specs`: list/filter, criteria/touch, approve drafts, task links; `GET /api/specs` + `db.ListSpecs` |
 | Repo map + entity search API | Done | `GET /api/repos/{id}/map`, `GET /api/code/entities` |
-| Dashboard code widgets | Remaining | Dashboard still shows pentest widgets (findings/severity/HTTP); needs checks pass rate, open tasks, diff size, cost |
-| Specs standalone detail | Remaining | List + approve exist; a dedicated spec editor page is not built (task Checks tab edits) |
+| Dashboard code widgets | Done | `GET /api/code/stats` (open tasks, specs draft, checks pass/total, indexed repos); code-mode overview row; pentest-only widgets (traffic/findings/asset nodes/status codes) hidden in code mode; sidebar labels Work/Runtime |
+| Specs standalone detail | Remaining | List + approve exist; edits still happen in the task Checks tab |
 | symbol_detail / find_references tools | Remaining | Index stores imports only; references need call-edge parsing |
 | Branding polish | Remaining | Sidebar group labels (Engagements/Evidence) and some i18n strings still pentest-flavored |
 

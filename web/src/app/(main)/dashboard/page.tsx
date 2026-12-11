@@ -9,6 +9,8 @@ import {
   ArrowUpRightIcon,
   BugIcon,
   ClockIcon,
+  FileCheck2,
+  FolderGit2,
   NetworkIcon,
   ShieldCheckIcon,
   TargetIcon,
@@ -22,9 +24,10 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { Progress } from "@/components/ui/progress";
 import { t } from "@/i18n";
-import { api } from "@/lib/api";
+import { api, type CodeStats } from "@/lib/api";
 import { formatTokens } from "@/lib/format";
 import { setVisibleInterval } from "@/lib/polling";
+import { useProductMode } from "@/lib/product-mode";
 import type { Activity } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useActiveCompany } from "@/stores/company/company-store";
@@ -117,7 +120,11 @@ export default function DashboardPage() {
   // The sidebar's company switcher narrows the finding-derived panels to that
   // company (server-side `company` filter). Undefined means all companies.
   const company = useActiveCompany();
+  const productMode = useProductMode();
   const [state, dispatch] = React.useReducer(dashboardPageReducer, initialDashboardPageState);
+  // Code-mode dashboard counts; local to the page because the pentest view never reads them.
+  const [codeStats, setCodeStats] = React.useState<CodeStats | null>(null);
+  const [codeStatsError, setCodeStatsError] = React.useState(false);
   const { tasks, live, system, tokenView } = state;
   const { findings, stats, settings, pending, activity, convTokens } = live;
   const { traffic, assetCounts, tools, llmProfiles, usageStats } = system;
@@ -153,6 +160,34 @@ export default function DashboardPage() {
       stopPolling();
     };
   }, []);
+
+  // Code mode only: the overview counts. A failure keeps the last numbers and
+  // marks the row unavailable instead of crashing the page.
+  React.useEffect(() => {
+    if (productMode !== "code") return;
+    let alive = true;
+    let loading = false;
+    const load = async () => {
+      if (loading) return;
+      loading = true;
+      try {
+        const next = await api.codeStats();
+        if (!alive) return;
+        setCodeStats(next);
+        setCodeStatsError(false);
+      } catch {
+        if (alive) setCodeStatsError(true);
+      } finally {
+        loading = false;
+      }
+    };
+    void load();
+    const stopPolling = setVisibleInterval(load, 15000);
+    return () => {
+      alive = false;
+      stopPolling();
+    };
+  }, [productMode]);
 
   // The remaining fast sources stay batched so one poll causes a single render.
   React.useEffect(() => {
@@ -308,6 +343,10 @@ export default function DashboardPage() {
   const activeProfile = llmProfiles.find((p) => p.is_default);
   const enabledTools = tools.filter((t) => t.enabled);
   const pendingCount = pending.length;
+  const checksPassPct =
+    codeStats && codeStats.checks_total > 0
+      ? Math.round((codeStats.checks_pass / codeStats.checks_total) * 100)
+      : 0;
 
   // ── token stats per LLM profile ──────────────────────────────────────────
   // tasks whose llm_profile_id is null/undefined used the active default profile
@@ -479,8 +518,78 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* ── Row 1: 5 stat cards ── */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+      {/* ── Code overview (code mode) ── */}
+      {productMode === "code" && (
+        <div>
+          <div className="mb-2 flex items-center justify-between">
+            <div className="flex items-center gap-1.5 text-xs font-semibold">
+              <FolderGit2 className="size-3.5 text-muted-foreground" />
+              {t("Code overview")}
+            </div>
+            {codeStatsError && (
+              <span className="text-[10px] text-muted-foreground">{t("Code stats unavailable")}</span>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <Link href="/function/tasks" className="block">
+              <Card size="sm" className="h-full gap-1 transition-colors hover:bg-muted/30">
+                <CardHeader className="pb-0">
+                  <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                    <TargetIcon className="size-3" /> {t("Open tasks")}
+                  </div>
+                  <div className="text-xl font-semibold tabular-nums">{codeStats?.open_tasks ?? 0}</div>
+                </CardHeader>
+              </Card>
+            </Link>
+            <Link href="/specs" className="block">
+              <Card size="sm" className="h-full gap-1 transition-colors hover:bg-muted/30">
+                <CardHeader className="pb-0">
+                  <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                    <FileCheck2 className="size-3" /> {t("Specs to approve")}
+                  </div>
+                  <div className="text-xl font-semibold tabular-nums">{codeStats?.specs_draft ?? 0}</div>
+                </CardHeader>
+              </Card>
+            </Link>
+            <Card size="sm" className="h-full gap-1">
+              <CardHeader className="pb-0">
+                <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                  <ShieldCheckIcon className="size-3" /> {t("Checks pass rate")}
+                </div>
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-xl font-semibold tabular-nums">
+                    {codeStats?.checks_pass ?? 0}/{codeStats?.checks_total ?? 0}
+                  </span>
+                  <span className="text-xs tabular-nums text-muted-foreground">{checksPassPct}%</span>
+                </div>
+              </CardHeader>
+            </Card>
+            <Link href="/repos" className="block">
+              <Card size="sm" className="h-full gap-1 transition-colors hover:bg-muted/30">
+                <CardHeader className="pb-0">
+                  <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                    <FolderGit2 className="size-3" /> {t("Indexed repos")}
+                  </div>
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="text-xl font-semibold tabular-nums">{codeStats?.repos_indexed ?? 0}</span>
+                    <span className="text-xs tabular-nums text-muted-foreground">
+                      / {codeStats?.repos_total ?? 0}
+                    </span>
+                  </div>
+                </CardHeader>
+              </Card>
+            </Link>
+          </div>
+        </div>
+      )}
+
+      {/* ── Row 1: 5 stat cards (4 in code mode) ── */}
+      <div
+        className={cn(
+          "grid grid-cols-2 gap-3 sm:grid-cols-3",
+          productMode === "pentest" ? "lg:grid-cols-5" : "lg:grid-cols-4",
+        )}
+      >
         {/* Active tasks */}
         <Card className="gap-1">
           <CardHeader className="pb-0">
@@ -506,54 +615,60 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
 
-        {/* Confirmed findings */}
-        <Card className="gap-1">
-          <CardHeader className="pb-0">
-            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <BugIcon className="size-3" /> {t("Confirmed findings")}
-            </div>
-            <div className="text-2xl font-semibold tabular-nums">{findings.length}</div>
-          </CardHeader>
-          <CardContent className="flex flex-wrap gap-2.5 text-[10px]">
-            <span className="text-rose-500">{t("Critical {count}", { count: findingsBySev.critical })}</span>
-            <span className="text-red-400">{t("High {count}", { count: findingsBySev.high })}</span>
-            <span className="text-amber-400">{t("Medium {count}", { count: findingsBySev.medium })}</span>
-            <span className="text-slate-400">{t("Low {count}", { count: findingsBySev.low })}</span>
-          </CardContent>
-        </Card>
+        {productMode === "pentest" && (
+          <>
+          {/* Confirmed findings */}
+          <Card className="gap-1">
+            <CardHeader className="pb-0">
+              <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                <BugIcon className="size-3" /> {t("Confirmed findings")}
+              </div>
+              <div className="text-2xl font-semibold tabular-nums">{findings.length}</div>
+            </CardHeader>
+            <CardContent className="flex flex-wrap gap-2.5 text-[10px]">
+              <span className="text-rose-500">{t("Critical {count}", { count: findingsBySev.critical })}</span>
+              <span className="text-red-400">{t("High {count}", { count: findingsBySev.high })}</span>
+              <span className="text-amber-400">{t("Medium {count}", { count: findingsBySev.medium })}</span>
+              <span className="text-slate-400">{t("Low {count}", { count: findingsBySev.low })}</span>
+            </CardContent>
+          </Card>
 
-        {/* Asset nodes */}
-        <Card className="gap-1">
-          <CardHeader className="pb-0">
-            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <NetworkIcon className="size-3" /> {t("Asset nodes")}
-            </div>
-            <div className="text-2xl font-semibold tabular-nums">{totalAssets}</div>
-          </CardHeader>
-          <CardContent className="text-[10px] text-muted-foreground">{t("Shared across tasks")}</CardContent>
-        </Card>
+          {/* Asset nodes */}
+          <Card className="gap-1">
+            <CardHeader className="pb-0">
+              <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                <NetworkIcon className="size-3" /> {t("Asset nodes")}
+              </div>
+              <div className="text-2xl font-semibold tabular-nums">{totalAssets}</div>
+            </CardHeader>
+            <CardContent className="text-[10px] text-muted-foreground">{t("Shared across tasks")}</CardContent>
+          </Card>
+          </>
+        )}
 
         {/* Traffic exchanges */}
-        <Card className="gap-1">
-          <CardHeader className="pb-0">
-            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <ActivityIcon className="size-3" /> {t("Traffic exchanges")}
-            </div>
-            <div className="text-2xl font-semibold tabular-nums">{traffic.length}</div>
-          </CardHeader>
-          <CardContent className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-            {settings?.traffic_capture ? (
-              <>
-                <LiveDot />
-                <span>{t("Recording")}</span>
-              </>
-            ) : (
-              <Link href="/system/settings" className="text-amber-500 hover:underline">
-                {t("Capture is off · required for provable findings")}
-              </Link>
-            )}
-          </CardContent>
-        </Card>
+        {productMode === "pentest" && (
+          <Card className="gap-1">
+            <CardHeader className="pb-0">
+              <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                <ActivityIcon className="size-3" /> {t("Traffic exchanges")}
+              </div>
+              <div className="text-2xl font-semibold tabular-nums">{traffic.length}</div>
+            </CardHeader>
+            <CardContent className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+              {settings?.traffic_capture ? (
+                <>
+                  <LiveDot />
+                  <span>{t("Recording")}</span>
+                </>
+              ) : (
+                <Link href="/system/settings" className="text-amber-500 hover:underline">
+                  {t("Capture is off · required for provable findings")}
+                </Link>
+              )}
+            </CardContent>
+          </Card>
+        )}
 
         {/* LLM usage */}
         <Card className="gap-1">
@@ -839,8 +954,8 @@ export default function DashboardPage() {
         </div>
       </Card>
 
-      {/* ── Row 3: Activity feed | Findings ── */}
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+      {/* ── Row 3: Activity feed | Findings (findings only in pentest mode) ── */}
+      <div className={cn("grid grid-cols-1 gap-3", productMode === "pentest" && "lg:grid-cols-2")}>
         {/* Activity feed */}
         <Card className="p-4">
           <div className="mb-3 flex items-center justify-between">
@@ -904,48 +1019,50 @@ export default function DashboardPage() {
         </Card>
 
         {/* Findings */}
-        <Card className="p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-xs font-semibold">
-              <BugIcon className="size-3.5 text-muted-foreground" />
-              {t("Findings")}
+        {productMode === "pentest" && (
+          <Card className="p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <div className="flex items-center gap-1.5 text-xs font-semibold">
+                <BugIcon className="size-3.5 text-muted-foreground" />
+                {t("Findings")}
+              </div>
+              <Link
+                href="/function/findings"
+                className="flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-foreground"
+              >
+                {t("All")} <ArrowUpRightIcon className="size-3" />
+              </Link>
             </div>
-            <Link
-              href="/function/findings"
-              className="flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-foreground"
-            >
-              {t("All")} <ArrowUpRightIcon className="size-3" />
-            </Link>
-          </div>
 
-          <div className="divide-y">
-            {recentFindings.length === 0 ? (
-              <div className="py-4 text-center text-xs text-muted-foreground">{t("No findings")}</div>
-            ) : (
-              recentFindings.map((f) => (
-                <div key={f.id} className="flex items-start gap-2 py-2">
-                  <StatusBadge
-                    domain="severity"
-                    value={f.severity}
-                    className="mt-0.5 shrink-0 px-1.5 py-0 text-[10px]"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] font-semibold">{f.vulnclass}</span>
-                      {f.task_description && (
-                        <span className="truncate text-[10px] text-muted-foreground">{f.task_description}</span>
-                      )}
+            <div className="divide-y">
+              {recentFindings.length === 0 ? (
+                <div className="py-4 text-center text-xs text-muted-foreground">{t("No findings")}</div>
+              ) : (
+                recentFindings.map((f) => (
+                  <div key={f.id} className="flex items-start gap-2 py-2">
+                    <StatusBadge
+                      domain="severity"
+                      value={f.severity}
+                      className="mt-0.5 shrink-0 px-1.5 py-0 text-[10px]"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-semibold">{f.vulnclass}</span>
+                        {f.task_description && (
+                          <span className="truncate text-[10px] text-muted-foreground">{f.task_description}</span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-muted-foreground">
+                        {f.summary}
+                      </div>
                     </div>
-                    <div className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-muted-foreground">
-                      {f.summary}
-                    </div>
+                    <span className="shrink-0 text-[9px] tabular-nums text-muted-foreground">{fmtRel(f.ts)}</span>
                   </div>
-                  <span className="shrink-0 text-[9px] tabular-nums text-muted-foreground">{fmtRel(f.ts)}</span>
-                </div>
-              ))
-            )}
-          </div>
-        </Card>
+                ))
+              )}
+            </div>
+          </Card>
+        )}
       </div>
 
       {/* ── Row 4: Task table ── */}
@@ -1036,91 +1153,100 @@ export default function DashboardPage() {
         </table>
       </Card>
 
-      {/* ── Row 5: Asset distribution | Traffic status codes | Interception & pending approvals ── */}
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+      {/* ── Row 5: Asset distribution | Traffic status codes (both pentest only) | System status ── */}
+      <div
+        className={cn(
+          "grid grid-cols-1 gap-3",
+          productMode === "pentest" ? "lg:grid-cols-3" : "lg:grid-cols-1",
+        )}
+      >
         {/* Asset distribution */}
-        <Card className="p-4">
-          <SectionTitle icon={NetworkIcon} sub={t("By type")}>
-            {t("Asset distribution")}
-          </SectionTitle>
+        {productMode === "pentest" && (
+          <Card className="p-4">
+            <SectionTitle icon={NetworkIcon} sub={t("By type")}>
+              {t("Asset distribution")}
+            </SectionTitle>
 
-          {assetByType.length === 0 ? (
-            <div className="py-6 text-center text-xs text-muted-foreground">{t("No asset data")}</div>
-          ) : (
-            <div className="flex flex-col gap-2">
-              {assetByType.map(([type, count]) => (
-                <div key={type} className="flex items-center gap-2 text-xs">
-                  <span className="w-8 shrink-0 text-right text-[10px] text-muted-foreground">
-                    {ASSET_TYPE_LABELS[type] ?? type}
-                  </span>
-                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
-                    <div
-                      className={cn("h-full rounded-full", ASSET_COLORS[type] ?? "bg-slate-400")}
-                      style={{ width: `${(count / assetMax) * 100}%` }}
-                    />
-                  </div>
-                  <span className="w-4 text-right tabular-nums">{count}</span>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div className="mt-3 border-t pt-3 text-[10px] text-muted-foreground">
-            {t("{count} nodes in total", { count: totalAssets })}
-          </div>
-        </Card>
-
-        {/* Traffic status codes */}
-        <Card className="p-4">
-          <SectionTitle icon={ActivityIcon} sub={t("{count} requests", { count: traffic.length })}>
-            {t("Traffic status codes")}
-          </SectionTitle>
-
-          {/* bar chart */}
-          {trafficByCodes.length === 0 ? (
-            <div className="py-6 text-center text-xs text-muted-foreground">{t("No traffic data")}</div>
-          ) : (
-            <>
-              <div className="mb-3 flex items-end gap-2" style={{ height: 52 }}>
-                {trafficByCodes.map(({ code, n }) => (
-                  <div key={code} className="flex flex-1 flex-col items-center gap-1">
-                    <span className="text-[9px] tabular-nums text-muted-foreground">{n}</span>
-                    <div
-                      className={cn("w-full min-h-1 rounded-sm", statusBg(code), "opacity-80")}
-                      style={{ height: Math.max(4, (n / trafficMax) * 36) }}
-                    />
-                    <span className={cn("text-[9px] font-mono", statusColor(code))}>{code}</span>
+            {assetByType.length === 0 ? (
+              <div className="py-6 text-center text-xs text-muted-foreground">{t("No asset data")}</div>
+            ) : (
+              <div className="flex flex-col gap-2">
+                {assetByType.map(([type, count]) => (
+                  <div key={type} className="flex items-center gap-2 text-xs">
+                    <span className="w-8 shrink-0 text-right text-[10px] text-muted-foreground">
+                      {ASSET_TYPE_LABELS[type] ?? type}
+                    </span>
+                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+                      <div
+                        className={cn("h-full rounded-full", ASSET_COLORS[type] ?? "bg-slate-400")}
+                        style={{ width: `${(count / assetMax) * 100}%` }}
+                      />
+                    </div>
+                    <span className="w-4 text-right tabular-nums">{count}</span>
                   </div>
                 ))}
               </div>
+            )}
 
-              <div className="border-t pt-2.5">
-                <div className="mb-1.5 text-[10px] text-muted-foreground">{t("Recent requests")}</div>
-                <div className="flex flex-col gap-1.5">
-                  {recentTraffic.map((e) => (
-                    <div key={e.id} className="flex items-center gap-1.5 text-[10px]">
-                      <span
-                        className={cn(
-                          "shrink-0 rounded border px-1 py-0 font-mono text-[9px]",
-                          e.method === "GET"
-                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
-                            : "border-blue-500/30 bg-blue-500/10 text-blue-400",
-                        )}
-                      >
-                        {e.method}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                        {e.host}
-                        {e.url.replace(/^https?:\/\/[^/]+/, "").substring(0, 30)}
-                      </span>
-                      <span className={cn("shrink-0 font-mono text-[9px]", statusColor(e.status))}>{e.status}</span>
+            <div className="mt-3 border-t pt-3 text-[10px] text-muted-foreground">
+              {t("{count} nodes in total", { count: totalAssets })}
+            </div>
+          </Card>
+        )}
+
+        {/* Traffic status codes */}
+        {productMode === "pentest" && (
+          <Card className="p-4">
+            <SectionTitle icon={ActivityIcon} sub={t("{count} requests", { count: traffic.length })}>
+              {t("Traffic status codes")}
+            </SectionTitle>
+
+            {/* bar chart */}
+            {trafficByCodes.length === 0 ? (
+              <div className="py-6 text-center text-xs text-muted-foreground">{t("No traffic data")}</div>
+            ) : (
+              <>
+                <div className="mb-3 flex items-end gap-2" style={{ height: 52 }}>
+                  {trafficByCodes.map(({ code, n }) => (
+                    <div key={code} className="flex flex-1 flex-col items-center gap-1">
+                      <span className="text-[9px] tabular-nums text-muted-foreground">{n}</span>
+                      <div
+                        className={cn("w-full min-h-1 rounded-sm", statusBg(code), "opacity-80")}
+                        style={{ height: Math.max(4, (n / trafficMax) * 36) }}
+                      />
+                      <span className={cn("text-[9px] font-mono", statusColor(code))}>{code}</span>
                     </div>
                   ))}
                 </div>
-              </div>
-            </>
-          )}
-        </Card>
+
+                <div className="border-t pt-2.5">
+                  <div className="mb-1.5 text-[10px] text-muted-foreground">{t("Recent requests")}</div>
+                  <div className="flex flex-col gap-1.5">
+                    {recentTraffic.map((e) => (
+                      <div key={e.id} className="flex items-center gap-1.5 text-[10px]">
+                        <span
+                          className={cn(
+                            "shrink-0 rounded border px-1 py-0 font-mono text-[9px]",
+                            e.method === "GET"
+                              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
+                              : "border-blue-500/30 bg-blue-500/10 text-blue-400",
+                          )}
+                        >
+                          {e.method}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                          {e.host}
+                          {e.url.replace(/^https?:\/\/[^/]+/, "").substring(0, 30)}
+                        </span>
+                        <span className={cn("shrink-0 font-mono text-[9px]", statusColor(e.status))}>{e.status}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+          </Card>
+        )}
 
         {/* System status & pending approvals */}
         <Card className="p-4">

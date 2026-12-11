@@ -950,6 +950,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/repos/{id}/index", perm.Authenticated, s.getRepoIndex)
 	s.handle(mux, "GET /api/repos/{id}/map", perm.Authenticated, s.repoMap)
 	s.handle(mux, "GET /api/code/entities", perm.Authenticated, s.searchCodeEntities)
+	s.handle(mux, "GET /api/code/stats", perm.Authenticated, s.codeStats)
 	s.handle(mux, "POST /api/repos/{id}/memory/refresh", perm.Authenticated, s.refreshRepoMemory)
 	s.handle(mux, "GET /api/repos/{id}/memory", perm.Authenticated, s.listRepoMemory)
 	s.handle(mux, "POST /api/mcp/import", perm.Authenticated, s.importMCPConfig)

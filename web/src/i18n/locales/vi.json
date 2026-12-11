@@ -2939,5 +2939,13 @@
   "Approved at {time}": "Đã duyệt lúc {time}",
   "Open task": "Mở nhiệm vụ",
   "Spec approved. It is now the task's contract.": "Đã duyệt đặc tả. Đây là hợp đồng của nhiệm vụ.",
-  "Failed to approve the spec: {error}": "Không duyệt được đặc tả: {error}"
+  "Failed to approve the spec: {error}": "Không duyệt được đặc tả: {error}",
+  "Work": "Công việc",
+  "Runtime": "Thời gian chạy",
+  "Open tasks": "Tác vụ đang mở",
+  "Specs to approve": "Đặc tả cần phê duyệt",
+  "Checks pass rate": "Tỷ lệ kiểm tra đạt",
+  "Indexed repos": "Kho mã đã lập chỉ mục",
+  "Code overview": "Tổng quan mã",
+  "Code stats unavailable": "Số liệu mã không khả dụng"
 }

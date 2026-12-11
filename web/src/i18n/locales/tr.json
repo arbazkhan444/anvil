@@ -2939,5 +2939,13 @@
   "Approved at {time}": "{time} tarihinde onaylandı",
   "Open task": "Görevi aç",
   "Spec approved. It is now the task's contract.": "Spesifikasyon onaylandı. Artık görevin sözleşmesi.",
-  "Failed to approve the spec: {error}": "Spesifikasyon onaylanamadı: {error}"
+  "Failed to approve the spec: {error}": "Spesifikasyon onaylanamadı: {error}",
+  "Work": "İş",
+  "Runtime": "Çalışma zamanı",
+  "Open tasks": "Açık görevler",
+  "Specs to approve": "Onaylanacak spesifikasyonlar",
+  "Checks pass rate": "Kontrol başarı oranı",
+  "Indexed repos": "Dizine alınmış depolar",
+  "Code overview": "Koda genel bakış",
+  "Code stats unavailable": "Kod istatistikleri kullanılamıyor"
 }

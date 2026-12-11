@@ -507,6 +507,18 @@ export type Repo = {
   created_at: string;
 };
 
+/** GET /code/stats: the code-mode dashboard counts. */
+export type CodeStats = {
+  open_tasks: number;
+  specs_draft: number;
+  specs_approved: number;
+  checks_total: number;
+  checks_pass: number;
+  checks_fail: number;
+  repos_total: number;
+  repos_indexed: number;
+};
+
 export type RepoIndexStatus = "never" | "queued" | "running" | "done" | "error";
 
 export type RepoIndexStats = {
@@ -1944,6 +1956,8 @@ export const api = {
   },
 
   // ---- repos ----
+  // Code-mode dashboard counts: live code tasks, specs, checks and the repo index.
+  codeStats: () => get<CodeStats>("/code/stats"),
   listRepos: () => get<{ repos: Repo[] }>("/repos"),
   createRepo: (body: { name: string; host_path: string; default_branch?: string }) => post<Repo>("/repos", body),
   deleteRepo: (id: number) => del<void>(`/repos/${id}`),

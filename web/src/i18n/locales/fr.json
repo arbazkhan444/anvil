@@ -2939,5 +2939,13 @@
   "Approved at {time}": "Approuvé le {time}",
   "Open task": "Ouvrir la tâche",
   "Spec approved. It is now the task's contract.": "Spécification approuvée. Elle est désormais le contrat de la tâche.",
-  "Failed to approve the spec: {error}": "Échec de l'approbation de la spécification : {error}"
+  "Failed to approve the spec: {error}": "Échec de l'approbation de la spécification : {error}",
+  "Work": "Travail",
+  "Runtime": "Exécution",
+  "Open tasks": "Tâches ouvertes",
+  "Specs to approve": "Spécifications à approuver",
+  "Checks pass rate": "Taux de réussite des vérifications",
+  "Indexed repos": "Dépôts indexés",
+  "Code overview": "Vue d'ensemble du code",
+  "Code stats unavailable": "Statistiques de code indisponibles"
 }

@@ -78,7 +78,7 @@ export const sidebarItems: NavGroup[] = [
   },
   {
     id: 2,
-    label: t("Engagements"),
+    label: t("Work"),
     items: [
       { id: "tasks", title: t("Tasks"), url: "/function/tasks", icon: Target },
       { id: "repos", title: t("Repos"), url: "/repos", icon: FolderGit2 },
@@ -91,7 +91,7 @@ export const sidebarItems: NavGroup[] = [
   },
   {
     id: 3,
-    label: t("Evidence"),
+    label: t("Runtime"),
     items: [
       { id: "traffic", title: t("Traffic"), url: "/function/traffic", icon: Activity },
       { id: "browser", title: t("Browser"), url: "/function/browser", icon: Globe },
