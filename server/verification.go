@@ -352,6 +352,10 @@ func (s *Server) setTaskDomain(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if domain == "pentest" && s.pentestBlocked() {
+		writeErr(w, http.StatusForbidden, "pentest tasks are disabled in this deployment (ANVIL_PRODUCT_MODE=code)")
+		return
+	}
 	if err := pg.SetTaskDomain(r.Context(), taskID, domain); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

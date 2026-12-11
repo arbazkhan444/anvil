@@ -129,6 +129,13 @@ func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused, blockTimeout
 	if t == nil {
 		return false, fmt.Errorf("task not found")
 	}
+	if s.pentestBlocked() && s.m != nil && s.m.pg != nil {
+		if id, err := strconv.ParseInt(t.ID, 10, 64); err == nil && id > 0 {
+			if d, err := s.m.pg.TaskDomain(context.Background(), id); err == nil && d == "pentest" {
+				return false, fmt.Errorf("pentest tasks are disabled in this deployment (ANVIL_PRODUCT_MODE=code)")
+			}
+		}
+	}
 	if mode != "bootstrap" {
 		mode = "resume"
 	}

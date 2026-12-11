@@ -1989,6 +1989,19 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "domain must be code or pentest")
 		return
 	}
+	if req.Domain == "" {
+		// Code mode defaults new tasks to the code pack; pentest mode keeps the
+		// upstream default for legacy API clients.
+		if s.pentestBlocked() {
+			req.Domain = "code"
+		} else {
+			req.Domain = "pentest"
+		}
+	}
+	if req.Domain == "pentest" && s.pentestBlocked() {
+		writeErr(w, http.StatusForbidden, "pentest tasks are disabled in this deployment (ANVIL_PRODUCT_MODE=code)")
+		return
+	}
 	// The goal gate asks for a network target; a code task's target is its repo
 	// checkout and its proof is recorded checks, so the pentest wording does not apply.
 	if req.Domain != "code" {

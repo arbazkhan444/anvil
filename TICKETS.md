@@ -22,6 +22,15 @@ Source of truth for tickets: [DESIGN.md](DESIGN.md) §19. Update this file as wo
 | ANV-023 Repo-aware prefetch | Deferred to P4/P6 | Needs `tasks.domain` (ANV-040) and the repo index (ANV-060); no specs/checks tables yet |
 | ANV-024 Chat code path hardening | Done | Network removal retries on active endpoints; delete cleans the conversation sandbox; verified normal turn and delete-while-running leave no worker/network |
 
+## P7 — Ship it & retire pentest
+
+| Ticket | Status | Notes |
+|---|---|---|
+| ANV-070 One-command install | Done | `install.sh` ANVIL branding + first-run health wait/setup token/product-mode notice; all-Docker and local modes |
+| ANV-071 Release workflow | Done | release.yml: anvil binaries/artifacts, fork GHCR images (anvil, anvil-runner/worker/worker-code/egress), SBOM/checksums/attestations kept; GHCR compose points at fork images |
+| ANV-072 Migration path | Done | MIGRATION.md in-place + parallel import; scripts/import_artex.sh export/restore with freshness/keys guards (bash -n + fake-docker E2E) |
+| ANV-073 Pentest removal | Done | `ANVIL_PRODUCT_MODE=code` default: UI nav filter (P1), server refuses pentest create/domain/resume; live: 403 on pentest create and domain change, default pack code |
+
 ## P6 — Whole-project mind
 
 | Ticket | Status | Notes |

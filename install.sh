@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ARTEX install script: 1) all-Docker  2) local build & run
+# ANVIL install script: 1) all-Docker  2) local build & run
 set -euo pipefail
 cd "$(cd "$(dirname "$0")" && pwd)"
 
@@ -296,7 +296,24 @@ install_docker(){
   "${COMPOSE_CMD[@]}" --profile build-only build artex-worker artex-egress-proxy
   info "starting..."
   "${COMPOSE_CMD[@]}" up -d
-  ok "started → http://localhost:8787"
+  info "waiting for the panel to answer..."
+  local i
+  for i in $(seq 1 60); do
+    if curl -fsS -m 2 "http://localhost:${ARTEX_PORT:-8787}/api/health" >/dev/null 2>&1; then break; fi
+    sleep 2
+  done
+  ok "started → http://localhost:${ARTEX_PORT:-8787}"
+  # First start prints a one-time setup token on stderr (captured by the
+  # container logs). It is absent once an admin password is set.
+  local token
+  token="$("${COMPOSE_CMD[@]}" logs artex 2>&1 | sed -n 's/.*Setup token for the \/setup page: \([A-Za-z0-9_-]*\).*/\1/p' | tail -1)"
+  if [ -n "$token" ]; then
+    ok "setup token: $token"
+    info "open the URL, paste the token on /setup, and choose the admin password"
+  else
+    info "an admin password is already set; sign in with your existing credentials"
+  fi
+  info "product mode: ${ANVIL_PRODUCT_MODE:-code} (pentest surfaces hidden unless pentest)"
   info "view logs: ${COMPOSE_CMD[*]} logs -f artex"
 }
 
@@ -358,14 +375,15 @@ JSON
     warn "npm not detected: building a backend WITHOUT the embedded frontend (run npm run dev separately for the frontend)"
     CGO_ENABLED=0 go build -ldflags "${LDFLAGS}" -o anvil ./cmd/anvil
   fi
-  ok "build complete → ./artex"
+  ok "build complete → ./anvil"
 
-  info "starting... (Ctrl-C to exit)"
-  ./artex
+  info "starting on http://localhost:8787 (Ctrl-C to exit)"
+  info "product mode: ${ANVIL_PRODUCT_MODE:-code} (pentest surfaces hidden unless pentest)"
+  ./anvil
 }
 
 echo "=============================="
-echo "  ARTEX Install"
+echo "  ANVIL Install"
 echo "  1) All-Docker install"
 echo "  2) Run locally (go build)"
 echo "=============================="

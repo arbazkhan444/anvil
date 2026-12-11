@@ -1,19 +1,20 @@
-# ARTEX from the published GHCR image, with the same PostgreSQL service as
+# ANVIL from the published GHCR image, with the same PostgreSQL service as
 # docker-compose.yml. Use this file to run and update without a git checkout:
 #
 #   docker compose -f docker-compose.ghcr.yml --profile build-only pull
 #   docker compose -f docker-compose.ghcr.yml up -d
 #
-# The pull above also fetches artex-worker and artex-egress-proxy, which the
-# runner starts per task. A plain pull skips them, and the first task then fails
-# with "No such image".
+# The pull above also fetches anvil-worker, anvil-worker-code and
+# anvil-egress-proxy, which the runner starts per task. A plain pull skips them,
+# and the first task then fails with "No such image".
 #
 # Set POSTGRES_PASSWORD in .env. The images default to 0.7.1: an upgrade is an
-# explicit ARTEX_IMAGE_TAG edit, not an implicit `pull` of a moving tag (set
-# ARTEX_IMAGE_TAG=latest to opt back into floating images). The image carries the
+# explicit ANVIL_IMAGE_TAG edit, not an implicit `pull` of a moving tag (set
+# ANVIL_IMAGE_TAG=latest to opt back into floating images; ARTEX_IMAGE_TAG is
+# still read as a fallback for existing .env files). The image carries the
 # built-in /app/skills; this file does not mount a host skills/ directory. To use
 # custom skills, copy them into a host directory and add
-# `- ./skills:/app/skills` to the artex volumes.
+# `- ./skills:/app/skills` to the anvil volumes.
 # Log rotation for the long-running services: Docker's default json-file driver
 # keeps container logs without a size limit, so a chatty task can fill the disk
 # (on Docker Desktop, a full VM disk turns the whole VM read-only).
@@ -41,7 +42,7 @@ services:
     restart: unless-stopped
 
   artex:
-    image: ghcr.io/baarai/artex:${ARTEX_IMAGE_TAG:-0.7.1}
+    image: ghcr.io/arbaz-wft/anvil:${ANVIL_IMAGE_TAG:-${ARTEX_IMAGE_TAG:-0.7.1}}
     # Agent processes run as an unprivileged executor (-exec-uid): no setuid program
     # or file capability may raise them back to root.
     security_opt:
@@ -105,7 +106,7 @@ services:
     restart: unless-stopped
 
   artex-runner:
-    image: ghcr.io/baarai/artex-runner:${ARTEX_IMAGE_TAG:-0.7.1}
+    image: ghcr.io/arbaz-wft/anvil-runner:${ANVIL_IMAGE_TAG:-${ARTEX_IMAGE_TAG:-0.7.1}}
     networks:
       - runner-net
     volumes:
@@ -118,10 +119,10 @@ services:
     environment:
       DOCKER_SOCK: /var/run/docker.sock
       ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?Please set ARTEX_RUNNER_TOKEN in .env}
-      ARTEX_WORKER_IMAGE: ${ARTEX_WORKER_IMAGE:-ghcr.io/baarai/artex-worker:${ARTEX_IMAGE_TAG:-0.7.1}}
-      ARTEX_CODE_WORKER_IMAGE: ${ARTEX_CODE_WORKER_IMAGE:-ghcr.io/baarai/anvil-worker-code:${ARTEX_IMAGE_TAG:-0.7.1}}
+      ARTEX_WORKER_IMAGE: ${ARTEX_WORKER_IMAGE:-ghcr.io/arbaz-wft/anvil-worker:${ANVIL_IMAGE_TAG:-${ARTEX_IMAGE_TAG:-0.7.1}}}
+      ARTEX_CODE_WORKER_IMAGE: ${ARTEX_CODE_WORKER_IMAGE:-ghcr.io/arbaz-wft/anvil-worker-code:${ANVIL_IMAGE_TAG:-${ARTEX_IMAGE_TAG:-0.7.1}}}
       ANVIL_REPO_ROOTS: ${ANVIL_REPO_ROOTS:-}
-      ARTEX_EGRESS_PROXY_IMAGE: ${ARTEX_EGRESS_PROXY_IMAGE:-ghcr.io/baarai/artex-egress-proxy:${ARTEX_IMAGE_TAG:-0.7.1}}
+      ARTEX_EGRESS_PROXY_IMAGE: ${ARTEX_EGRESS_PROXY_IMAGE:-ghcr.io/arbaz-wft/anvil-egress-proxy:${ANVIL_IMAGE_TAG:-${ARTEX_IMAGE_TAG:-0.7.1}}}
       ARTEX_WORKSPACE_ROOT: /app/data/tasks
       ARTEX_HOST_WORKSPACE_ROOT: ${ARTEX_HOST_WORKSPACE_ROOT:-./data/tasks}
       ARTEX_AUDIT_ROOT: /app/data/egress-audit
@@ -140,11 +141,15 @@ services:
   # Images the runner instantiates per task. They are pulled with
   # `docker compose -f docker-compose.ghcr.yml --profile build-only pull`.
   artex-worker:
-    image: ghcr.io/baarai/artex-worker:${ARTEX_IMAGE_TAG:-0.7.1}
+    image: ghcr.io/arbaz-wft/anvil-worker:${ANVIL_IMAGE_TAG:-${ARTEX_IMAGE_TAG:-0.7.1}}
+    profiles: ["build-only"]
+
+  artex-worker-code:
+    image: ghcr.io/arbaz-wft/anvil-worker-code:${ANVIL_IMAGE_TAG:-${ARTEX_IMAGE_TAG:-0.7.1}}
     profiles: ["build-only"]
 
   artex-egress-proxy:
-    image: ghcr.io/baarai/artex-egress-proxy:${ARTEX_IMAGE_TAG:-0.7.1}
+    image: ghcr.io/arbaz-wft/anvil-egress-proxy:${ANVIL_IMAGE_TAG:-${ARTEX_IMAGE_TAG:-0.7.1}}
     profiles: ["build-only"]
 
 networks:

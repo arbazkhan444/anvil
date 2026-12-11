@@ -22,3 +22,22 @@ func TestProductModeValue(t *testing.T) {
 		}
 	}
 }
+
+func TestPentestBlocked(t *testing.T) {
+	for _, tc := range []struct {
+		env  string
+		want bool
+	}{
+		{"", true},
+		{"code", true},
+		{"pentest", false},
+		{"PENTEST", false},
+		{"bogus", true},
+	} {
+		t.Setenv("ANVIL_PRODUCT_MODE", tc.env)
+		s := &Server{}
+		if got := s.pentestBlocked(); got != tc.want {
+			t.Fatalf("ANVIL_PRODUCT_MODE=%q: pentestBlocked = %v, want %v", tc.env, got, tc.want)
+		}
+	}
+}

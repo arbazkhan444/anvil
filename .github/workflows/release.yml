@@ -68,7 +68,7 @@ jobs:
           ./build.sh --target "${ARTEX_TARGET_OS}/${ARTEX_TARGET_ARCH}"
       - name: Smoke test Linux amd64 binary
         if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
-        run: dist/artex-linux-amd64/artex -h
+        run: dist/anvil-linux-amd64/anvil -h
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pkg-${{ matrix.goos }}-${{ matrix.goarch }}
@@ -78,7 +78,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bin-linux-amd64
-          path: dist/artex-linux-amd64/artex
+          path: dist/anvil-linux-amd64/anvil
 
   # ③ Collect all zips → create the GitHub Release
   release:
@@ -117,8 +117,8 @@ jobs:
           mkdir -p "$SRC/web"
           cp go.mod go.sum "$SRC/"
           cp web/package-lock.json "$SRC/web/"
-          sbom="dist/artex-${TAG}.cdx.json"
-          "$SYFT" scan "dir:$SRC" --source-name artex --source-version "$TAG" -o "cyclonedx-json=$sbom"
+          sbom="dist/anvil-${TAG}.cdx.json"
+          "$SYFT" scan "dir:$SRC" --source-name anvil --source-version "$TAG" -o "cyclonedx-json=$sbom"
           grep -q '"pkg:golang/' "$sbom" || { echo "::error::SBOM has no pkg:golang entries"; exit 1; }
           grep -q '"pkg:npm/' "$sbom" || { echo "::error::SBOM has no pkg:npm entries"; exit 1; }
           echo "SBOM_PATH=$sbom" >> "$GITHUB_ENV"
@@ -152,9 +152,10 @@ jobs:
           generate_release_notes: false
           body_path: ${{ runner.temp }}/release-body.md
 
-  # ④ Sandbox images: the runner, the per-task worker and the egress proxy.
-  # The panel image above is useless for agent execution without them when
-  # ARTEX_SANDBOX=required, so they are published from the same tag.
+  # ④ Sandbox images: the runner, the per-task analysis worker, the per-task
+  # code worker and the egress proxy. The panel image above is useless for
+  # agent execution without them when ARTEX_SANDBOX=required, so they are
+  # published from the same tag.
   sandbox-images:
     runs-on: ubuntu-latest
     permissions:
@@ -165,6 +166,7 @@ jobs:
         include:
           - { name: runner, dockerfile: Dockerfile.runner }
           - { name: worker, dockerfile: Dockerfile.worker }
+          - { name: worker-code, dockerfile: Dockerfile.code }
           - { name: egress-proxy, dockerfile: Dockerfile.egress-proxy }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -180,7 +182,7 @@ jobs:
       - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         id: meta
         with:
-          images: ghcr.io/baarai/artex-${{ matrix.name }}
+          images: ghcr.io/arbaz-wft/anvil-${{ matrix.name }}
           tags: |
             type=ref,event=tag
             type=semver,pattern={{version}}
@@ -202,7 +204,7 @@ jobs:
         if: github.event_name == 'push'
         run: |
           tag="${GITHUB_REF_NAME}"
-          image="ghcr.io/baarai/artex-${{ matrix.name }}:${tag}"
+          image="ghcr.io/arbaz-wft/anvil-${{ matrix.name }}:${tag}"
           cfg="$(mktemp -d)"
           for attempt in 1 2 3; do
             if DOCKER_CONFIG="$cfg" docker manifest inspect "$image" >/dev/null; then
@@ -244,7 +246,7 @@ jobs:
         id: meta
         with:
           images: |
-            ghcr.io/${{ github.repository }}
+            ghcr.io/${{ github.repository_owner }}/anvil
             ${{ vars.DOCKERHUB_ENABLED == 'true' && vars.DOCKERHUB_IMAGE || '' }}
           tags: |
             type=ref,event=tag
@@ -271,7 +273,7 @@ jobs:
       - name: Verify the image pulls anonymously
         if: github.event_name == 'push'
         run: |
-          repo="${GITHUB_REPOSITORY,,}"
+          repo="${GITHUB_REPOSITORY_OWNER,,}/anvil"
           tag="${GITHUB_REF_NAME}"
           cfg="$(mktemp -d)"
           for attempt in 1 2 3; do
