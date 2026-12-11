@@ -19,7 +19,7 @@ matching key starts, but those secrets can no longer be decrypted.
 - `ANVIL_PRODUCT_MODE` defaults to `code`: pentest surfaces are hidden and
   refused. Set `ANVIL_PRODUCT_MODE=pentest` only if you need the upstream
   pentest feature set.
-- Images come from the fork: `ghcr.io/arbaz-wft/anvil` (panel),
+- Images come from the fork: `ghcr.io/arbazkhan444/anvil` (panel),
   `anvil-runner`, `anvil-worker`, `anvil-worker-code` and
   `anvil-egress-proxy` (sandbox). The GHCR compose file defaults to tag `0.7.1`;
   pin a release with `ANVIL_IMAGE_TAG` (`ARTEX_IMAGE_TAG` is still read as a

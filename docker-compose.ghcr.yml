@@ -42,7 +42,7 @@ services:
     restart: unless-stopped
 
   artex:
-    image: ghcr.io/arbaz-wft/anvil:${ANVIL_IMAGE_TAG:-${ARTEX_IMAGE_TAG:-0.7.1}}
+    image: ghcr.io/arbazkhan444/anvil:${ANVIL_IMAGE_TAG:-${ARTEX_IMAGE_TAG:-0.1.0}}
     # Agent processes run as an unprivileged executor (-exec-uid): no setuid program
     # or file capability may raise them back to root.
     security_opt:
@@ -106,7 +106,7 @@ services:
     restart: unless-stopped
 
   artex-runner:
-    image: ghcr.io/arbaz-wft/anvil-runner:${ANVIL_IMAGE_TAG:-${ARTEX_IMAGE_TAG:-0.7.1}}
+    image: ghcr.io/arbazkhan444/anvil-runner:${ANVIL_IMAGE_TAG:-${ARTEX_IMAGE_TAG:-0.1.0}}
     networks:
       - runner-net
     volumes:
@@ -119,10 +119,10 @@ services:
     environment:
       DOCKER_SOCK: /var/run/docker.sock
       ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?Please set ARTEX_RUNNER_TOKEN in .env}
-      ARTEX_WORKER_IMAGE: ${ARTEX_WORKER_IMAGE:-ghcr.io/arbaz-wft/anvil-worker:${ANVIL_IMAGE_TAG:-${ARTEX_IMAGE_TAG:-0.7.1}}}
-      ARTEX_CODE_WORKER_IMAGE: ${ARTEX_CODE_WORKER_IMAGE:-ghcr.io/arbaz-wft/anvil-worker-code:${ANVIL_IMAGE_TAG:-${ARTEX_IMAGE_TAG:-0.7.1}}}
+      ARTEX_WORKER_IMAGE: ${ARTEX_WORKER_IMAGE:-ghcr.io/arbazkhan444/anvil-worker:${ANVIL_IMAGE_TAG:-${ARTEX_IMAGE_TAG:-0.1.0}}}
+      ARTEX_CODE_WORKER_IMAGE: ${ARTEX_CODE_WORKER_IMAGE:-ghcr.io/arbazkhan444/anvil-worker-code:${ANVIL_IMAGE_TAG:-${ARTEX_IMAGE_TAG:-0.1.0}}}
       ANVIL_REPO_ROOTS: ${ANVIL_REPO_ROOTS:-}
-      ARTEX_EGRESS_PROXY_IMAGE: ${ARTEX_EGRESS_PROXY_IMAGE:-ghcr.io/arbaz-wft/anvil-egress-proxy:${ANVIL_IMAGE_TAG:-${ARTEX_IMAGE_TAG:-0.7.1}}}
+      ARTEX_EGRESS_PROXY_IMAGE: ${ARTEX_EGRESS_PROXY_IMAGE:-ghcr.io/arbazkhan444/anvil-egress-proxy:${ANVIL_IMAGE_TAG:-${ARTEX_IMAGE_TAG:-0.1.0}}}
       ARTEX_WORKSPACE_ROOT: /app/data/tasks
       ARTEX_HOST_WORKSPACE_ROOT: ${ARTEX_HOST_WORKSPACE_ROOT:-./data/tasks}
       ARTEX_AUDIT_ROOT: /app/data/egress-audit
@@ -141,15 +141,15 @@ services:
   # Images the runner instantiates per task. They are pulled with
   # `docker compose -f docker-compose.ghcr.yml --profile build-only pull`.
   artex-worker:
-    image: ghcr.io/arbaz-wft/anvil-worker:${ANVIL_IMAGE_TAG:-${ARTEX_IMAGE_TAG:-0.7.1}}
+    image: ghcr.io/arbazkhan444/anvil-worker:${ANVIL_IMAGE_TAG:-${ARTEX_IMAGE_TAG:-0.1.0}}
     profiles: ["build-only"]
 
   artex-worker-code:
-    image: ghcr.io/arbaz-wft/anvil-worker-code:${ANVIL_IMAGE_TAG:-${ARTEX_IMAGE_TAG:-0.7.1}}
+    image: ghcr.io/arbazkhan444/anvil-worker-code:${ANVIL_IMAGE_TAG:-${ARTEX_IMAGE_TAG:-0.1.0}}
     profiles: ["build-only"]
 
   artex-egress-proxy:
-    image: ghcr.io/arbaz-wft/anvil-egress-proxy:${ANVIL_IMAGE_TAG:-${ARTEX_IMAGE_TAG:-0.7.1}}
+    image: ghcr.io/arbazkhan444/anvil-egress-proxy:${ANVIL_IMAGE_TAG:-${ARTEX_IMAGE_TAG:-0.1.0}}
     profiles: ["build-only"]
 
 networks:

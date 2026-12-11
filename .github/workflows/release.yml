@@ -182,7 +182,7 @@ jobs:
       - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         id: meta
         with:
-          images: ghcr.io/arbaz-wft/anvil-${{ matrix.name }}
+          images: ghcr.io/${{ github.repository_owner }}/anvil-${{ matrix.name }}
           tags: |
             type=ref,event=tag
             type=semver,pattern={{version}}
@@ -204,7 +204,7 @@ jobs:
         if: github.event_name == 'push'
         run: |
           tag="${GITHUB_REF_NAME}"
-          image="ghcr.io/arbaz-wft/anvil-${{ matrix.name }}:${tag}"
+          image="ghcr.io/${{ github.repository_owner }}/anvil-${{ matrix.name }}:${tag}"
           cfg="$(mktemp -d)"
           for attempt in 1 2 3; do
             if DOCKER_CONFIG="$cfg" docker manifest inspect "$image" >/dev/null; then

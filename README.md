@@ -38,7 +38,7 @@ can restore.
 ## Install
 
 ```bash
-git clone https://github.com/arbaz-wft/anvil.git
+git clone https://github.com/arbazkhan444/anvil.git
 cd anvil
 ./install.sh          # all-Docker (builds from source) or local Go build
 ```
