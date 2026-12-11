@@ -110,7 +110,7 @@ func (t *ToolSet) CodeWorkerTools() []actool.CoreTool {
 // in PlannerTools/WorkerTools because the pentest catalogs have no repository;
 // both are side-effect free.
 func (t *ToolSet) CodeIndexTools() []actool.CoreTool {
-	return []actool.CoreTool{t.repoMapTool(), t.symbolSearchTool()}
+	return []actool.CoreTool{t.repoMapTool(), t.symbolSearchTool(), t.symbolDetailTool()}
 }
 
 // CodeIntakeTools is the intake lane's repo-index surface: an intake
@@ -244,6 +244,56 @@ func (t *ToolSet) repoMapTool() actool.CoreTool {
 				"symbols":     symbolList,
 				"conventions": conventionList,
 			})
+		})
+}
+
+// symbolDetailTool shows one exact indexed definition with its file imports and
+// sibling symbols, so a worker can orient before editing without a tree walk.
+func (t *ToolSet) symbolDetailTool() actool.CoreTool {
+	return readTool("symbol_detail",
+		"Show the indexed definition of one symbol: file:line, language, the imports of its file and its sibling symbols in that file. Purpose: understand a definition's surroundings before reading or editing. The name must match exactly; use symbol_search for fuzzy lookup. Read-only.",
+		obj(map[string]any{
+			"symbol": str("exact symbol name (1–200 characters)"),
+			"path":   str("optional file path when the name appears in more than one file"),
+		}, "symbol"),
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+			var a struct {
+				Symbol string `json:"symbol"`
+				Path   string `json:"path"`
+			}
+			if err := json.Unmarshal(in, &a); err != nil {
+				return actool.Errorf("invalid input: " + err.Error()), nil
+			}
+			symbol := strings.TrimSpace(a.Symbol)
+			if symbol == "" {
+				return actool.Errorf("symbol is required"), nil
+			}
+			if utf8.RuneCountInString(symbol) > symbolSearchMaxChars {
+				return actool.Errorf(fmt.Sprintf("symbol must be %d characters or fewer", symbolSearchMaxChars)), nil
+			}
+			path := strings.TrimSpace(a.Path)
+			repoID, _, _, _, refusal, err := t.codeIndexState(ctx)
+			if err != nil {
+				return actool.Errorf("symbol_detail: " + err.Error()), nil
+			}
+			if refusal != "" {
+				return actool.Errorf(refusal), nil
+			}
+			rows, err := t.pg.SymbolDetail(ctx, repoID, symbol, path)
+			if err != nil {
+				return actool.Errorf("symbol_detail: " + err.Error()), nil
+			}
+			if len(rows) == 0 {
+				return actool.Text("no symbol matches"), nil
+			}
+			results := make([]map[string]any, 0, len(rows))
+			for _, r := range rows {
+				results = append(results, map[string]any{
+					"symbol": r.Symbol, "kind": r.Kind, "path": r.Path, "line": r.Line,
+					"language": r.Language, "imports": r.Imports, "siblings": r.Siblings,
+				})
+			}
+			return jsonResult(map[string]any{"results": results})
 		})
 }
 

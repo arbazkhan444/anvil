@@ -598,3 +598,65 @@ func (d *DB) ProjectMemory(ctx context.Context, repoID int64, limit int) ([]Proj
 	}
 	return out, rows.Err()
 }
+
+// SymbolDetailRow is one exact symbol match with the imports of its file and
+// its sibling symbols (same file).
+type SymbolDetailRow struct {
+	CodeEntity
+	Imports  []string `json:"imports"`
+	Siblings []string `json:"siblings"`
+}
+
+// SymbolDetail returns up to 5 exact symbol matches in the repo, each with the
+// imports of its file and up to 20 sibling symbols in that file.
+func (d *DB) SymbolDetail(ctx context.Context, repoID int64, symbol, path string) ([]SymbolDetailRow, error) {
+	rows, err := d.QueryContext(ctx, `SELECT kind, path, symbol, language, line FROM code_entities
+		WHERE repo_id = $1 AND kind = 'symbol' AND symbol = $2 AND ($3 = '' OR path = $3)
+		ORDER BY path, line LIMIT 5`, repoID, symbol, path)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SymbolDetailRow
+	for rows.Next() {
+		var r SymbolDetailRow
+		if err := rows.Scan(&r.Kind, &r.Path, &r.Symbol, &r.Language, &r.Line); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		imports, err := d.QueryContext(ctx, `SELECT to_ref FROM code_edges
+			WHERE repo_id = $1 AND from_path = $2 AND kind = 'imports' ORDER BY line LIMIT 50`, repoID, out[i].Path)
+		if err != nil {
+			return nil, err
+		}
+		for imports.Next() {
+			var ref string
+			if err := imports.Scan(&ref); err != nil {
+				imports.Close()
+				return nil, err
+			}
+			out[i].Imports = append(out[i].Imports, ref)
+		}
+		imports.Close()
+		siblings, err := d.QueryContext(ctx, `SELECT symbol FROM code_entities
+			WHERE repo_id = $1 AND kind = 'symbol' AND path = $2 AND symbol <> $3 ORDER BY line LIMIT 20`, repoID, out[i].Path, out[i].Symbol)
+		if err != nil {
+			return nil, err
+		}
+		for siblings.Next() {
+			var name string
+			if err := siblings.Scan(&name); err != nil {
+				siblings.Close()
+				return nil, err
+			}
+			out[i].Siblings = append(out[i].Siblings, name)
+		}
+		siblings.Close()
+	}
+	return out, nil
+}
