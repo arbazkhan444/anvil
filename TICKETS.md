@@ -22,6 +22,18 @@ Source of truth for tickets: [DESIGN.md](DESIGN.md) §19. Update this file as wo
 | ANV-023 Repo-aware prefetch | Deferred to P4/P6 | Needs `tasks.domain` (ANV-040) and the repo index (ANV-060); no specs/checks tables yet |
 | ANV-024 Chat code path hardening | Done | Network removal retries on active endpoints; delete cleans the conversation sandbox; verified normal turn and delete-while-running leave no worker/network |
 
+## Console pages (DESIGN §15)
+
+| Item | Status | Notes |
+|---|---|---|
+| Repos page | Done | `/repos`: add/clone (job polling), index status + rebuild, map dialog (packages, files, symbol search), memory dialog; sidebar entry |
+| Specs page | Done | `/specs`: list/filter, criteria/touch, approve drafts, task links; `GET /api/specs` + `db.ListSpecs` |
+| Repo map + entity search API | Done | `GET /api/repos/{id}/map`, `GET /api/code/entities` |
+| Dashboard code widgets | Remaining | Dashboard still shows pentest widgets (findings/severity/HTTP); needs checks pass rate, open tasks, diff size, cost |
+| Specs standalone detail | Remaining | List + approve exist; a dedicated spec editor page is not built (task Checks tab edits) |
+| symbol_detail / find_references tools | Remaining | Index stores imports only; references need call-edge parsing |
+| Branding polish | Remaining | Sidebar group labels (Engagements/Evidence) and some i18n strings still pentest-flavored |
+
 ## P7 — Ship it & retire pentest
 
 | Ticket | Status | Notes |

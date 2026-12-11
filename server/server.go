@@ -877,6 +877,7 @@ func (s *Server) apiRoutes() *apiMux {
 
 	// code task domain, spec and verification runs (ANV-030/033)
 	s.handle(mux, "PUT /api/tasks/{id}/domain", perm.Authenticated, s.setTaskDomain)
+	s.handle(mux, "GET /api/specs", perm.Authenticated, s.listSpecs)
 	s.handle(mux, "GET /api/tasks/{id}/spec", perm.Authenticated, s.getTaskSpec)
 	s.handle(mux, "POST /api/tasks/{id}/spec", perm.Authenticated, s.saveTaskSpec)
 	s.handle(mux, "POST /api/tasks/{id}/spec/approve", perm.Authenticated, s.approveTaskSpec)
@@ -947,6 +948,8 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/repos/{id}", perm.Authenticated, s.getRepo)
 	s.handle(mux, "POST /api/repos/{id}/index", perm.Authenticated, s.startRepoIndex)
 	s.handle(mux, "GET /api/repos/{id}/index", perm.Authenticated, s.getRepoIndex)
+	s.handle(mux, "GET /api/repos/{id}/map", perm.Authenticated, s.repoMap)
+	s.handle(mux, "GET /api/code/entities", perm.Authenticated, s.searchCodeEntities)
 	s.handle(mux, "POST /api/repos/{id}/memory/refresh", perm.Authenticated, s.refreshRepoMemory)
 	s.handle(mux, "GET /api/repos/{id}/memory", perm.Authenticated, s.listRepoMemory)
 	s.handle(mux, "POST /api/mcp/import", perm.Authenticated, s.importMCPConfig)

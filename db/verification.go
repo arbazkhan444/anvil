@@ -374,3 +374,76 @@ func (d *DB) AssignVerificationCriterion(ctx context.Context, taskID int64, runI
 	}
 	return int(n), nil
 }
+
+// SpecListItem is one row of the specs overview: the spec joined with its task.
+// The acceptance criteria are represented by their count; the list never needs
+// the full criterion bodies, and the panel fetches those per task.
+type SpecListItem struct {
+	TaskID     int64      `json:"task_id"`
+	TaskName   string     `json:"task_name"`
+	Domain     string     `json:"domain"`
+	Problem    string     `json:"problem"`
+	Scope      string     `json:"scope"`
+	Status     string     `json:"status"`
+	Criteria   int        `json:"criteria"`
+	TouchList  []string   `json:"touch_list"`
+	UpdatedAt  time.Time  `json:"updated_at"`
+	ApprovedAt *time.Time `json:"approved_at,omitempty"`
+}
+
+// ListSpecs returns specs across every live task, most recently updated first.
+// status filters to one lifecycle state when non-empty; limit is clamped to
+// 1..200, and a non-positive limit selects the 50-row default.
+func (d *DB) ListSpecs(ctx context.Context, status string, limit int) ([]SpecListItem, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	q := `SELECT s.task_id, COALESCE(NULLIF(t.name, ''), t.description), t.domain,
+       s.problem, s.scope, s.status, jsonb_array_length(s.acceptance), s.touch_list,
+       s.updated_at, s.approved_at
+FROM specs s
+JOIN tasks t ON t.id = s.task_id
+WHERE t.deleted_at IS NULL`
+	args := make([]any, 0, 2)
+	if status != "" {
+		args = append(args, status)
+		q += fmt.Sprintf(" AND s.status = $%d", len(args))
+	}
+	args = append(args, limit)
+	q += fmt.Sprintf(" ORDER BY s.updated_at DESC, s.task_id DESC LIMIT $%d", len(args))
+	rows, err := d.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list specs: %w", err)
+	}
+	defer rows.Close()
+	out := make([]SpecListItem, 0, 16)
+	for rows.Next() {
+		var (
+			it       SpecListItem
+			touch    []byte
+			approved sql.NullTime
+		)
+		if err := rows.Scan(&it.TaskID, &it.TaskName, &it.Domain, &it.Problem, &it.Scope, &it.Status,
+			&it.Criteria, &touch, &it.UpdatedAt, &approved); err != nil {
+			return nil, fmt.Errorf("list specs: %w", err)
+		}
+		it.TaskName = truncateRunes(it.TaskName, 200)
+		if len(touch) > 0 {
+			if err := json.Unmarshal(touch, &it.TouchList); err != nil {
+				return nil, fmt.Errorf("decode spec touch list: %w", err)
+			}
+		}
+		if it.TouchList == nil {
+			it.TouchList = []string{}
+		}
+		if approved.Valid {
+			t := approved.Time
+			it.ApprovedAt = &t
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}

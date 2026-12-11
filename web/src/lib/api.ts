@@ -378,6 +378,20 @@ export type TaskSpecInput = {
   risks: string;
 };
 
+/** One row of GET /specs: the spec summary joined with its task. */
+export type SpecListItem = {
+  task_id: number;
+  task_name: string;
+  domain: TaskDomain;
+  problem: string;
+  scope: string;
+  status: TaskSpec["status"];
+  criteria: number;
+  touch_list: string[];
+  updated_at: string;
+  approved_at?: string;
+};
+
 export type VerificationRunKind =
   | "build"
   | "typecheck"
@@ -479,6 +493,83 @@ export type IntakeConversation = {
   title: string;
 };
 
+// ---- repos (GET/POST /repos, /repos/{id}/map, /code/entities) ----
+
+/** A registered repository (db.Repo). */
+export type Repo = {
+  id: number;
+  name: string;
+  host_path: string;
+  default_branch: string;
+  language?: string;
+  setup_cmd?: string;
+  check_cmds?: unknown;
+  created_at: string;
+};
+
+export type RepoIndexStatus = "never" | "queued" | "running" | "done" | "error";
+
+export type RepoIndexStats = {
+  files: number;
+  symbols: number;
+  edges: number;
+  duration_ms?: number;
+};
+
+/** GET /repos/{id}/index: stored state overlaid with the live job. */
+export type RepoIndexState = {
+  repo_id: number;
+  status: RepoIndexStatus;
+  stats?: RepoIndexStats | null;
+  indexed_at?: string;
+  job_id?: string;
+  error?: string;
+};
+
+export type RepoMapFile = { path: string; language: string; symbols: number };
+
+export type RepoMapPackage = { path: string; language: string };
+
+export type RepoMapSymbol = { symbol: string; kind: string; path: string; line: number };
+
+/** GET /repos/{id}/map: index summary plus the browse inventory. */
+export type RepoMap = {
+  repo_id: number;
+  index: { status: RepoIndexStatus; indexed_at?: string; stats?: RepoIndexStats | null };
+  counts: Record<string, number>;
+  packages: RepoMapPackage[];
+  files: RepoMapFile[];
+  symbols: RepoMapSymbol[];
+};
+
+/** One convention row extracted from the repo's Markdown memory. */
+export type RepoMemoryEntry = {
+  id: number;
+  kind: string;
+  text: string;
+  source: string;
+  confidence: string;
+};
+
+/** One search hit from GET /code/entities. */
+export type CodeEntityMatch = {
+  symbol: string;
+  kind: string;
+  path: string;
+  line: number;
+  language: string;
+};
+
+export type CloneJobStatus = "queued" | "running" | "done" | "error";
+
+/** GET /clones/{id}: a clone job's progress; repo is set once it is done. */
+export type CloneJob = {
+  job_id?: string;
+  status: CloneJobStatus;
+  error?: string;
+  repo?: Repo;
+};
+
 export const api = {
   previewLLMPolicy: (input: LLMPolicyInput) => post<LLMCachePolicy>("/llm/policy", input),
   // Backend application version (injected via ldflags at release, default "dev").
@@ -576,7 +667,8 @@ export const api = {
     })),
   taskSpec: (id: string) => get<TaskSpec>(`/tasks/${encodeURIComponent(id)}/spec`),
   saveTaskSpec: (id: string, body: TaskSpecInput) => post<TaskSpec>(`/tasks/${encodeURIComponent(id)}/spec`, body),
-  approveTaskSpec: (id: string) => post<TaskSpec>(`/tasks/${encodeURIComponent(id)}/spec/approve`),
+  approveTaskSpec: (id: string | number) =>
+    post<TaskSpec>(`/tasks/${encodeURIComponent(String(id))}/spec/approve`),
   // Changes tab (ANV-053): the checkout diff against its base commit, and the
   // human approve/reject recorded as a manual verification run.
   taskChangeSet: (id: string) =>
@@ -1849,6 +1941,33 @@ export const api = {
     if (params?.task) sp.set("task", params.task);
     if (params?.q) sp.set("q", params.q);
     return get<{ stats: ToolStat[] }>(`/commands/stats?${sp}`);
+  },
+
+  // ---- repos ----
+  listRepos: () => get<{ repos: Repo[] }>("/repos"),
+  createRepo: (body: { name: string; host_path: string; default_branch?: string }) => post<Repo>("/repos", body),
+  deleteRepo: (id: number) => del<void>(`/repos/${id}`),
+  cloneRepo: (body: { url: string; name?: string }) => post<{ job_id: string }>("/repos/clone", body),
+  cloneJob: (id: string) => get<CloneJob>(`/clones/${encodeURIComponent(id)}`),
+  repoIndex: (id: number) => post<{ job_id: string }>(`/repos/${id}/index`),
+  repoIndexState: (id: number) => get<RepoIndexState>(`/repos/${id}/index`),
+  repoMap: (id: number) => get<RepoMap>(`/repos/${id}/map`),
+  repoMemory: (id: number) => get<{ memory: RepoMemoryEntry[] }>(`/repos/${id}/memory`),
+  refreshRepoMemory: (id: number) => post<{ repo_id: number; count: number }>(`/repos/${id}/memory/refresh`),
+  searchCodeEntities: (params: { repo_id: number; q: string; kind?: string; limit?: number }) => {
+    const sp = new URLSearchParams({ repo_id: String(params.repo_id), q: params.q });
+    if (params.kind) sp.set("kind", params.kind);
+    if (params.limit) sp.set("limit", String(params.limit));
+    return get<{ results: CodeEntityMatch[] }>(`/code/entities?${sp}`);
+  },
+
+  // ---- specs ----
+  listSpecs: (params?: { status?: string; limit?: number }) => {
+    const sp = new URLSearchParams();
+    if (params?.status) sp.set("status", params.status);
+    if (params?.limit) sp.set("limit", String(params.limit));
+    const qs = sp.toString();
+    return get<{ specs: SpecListItem[] }>(`/specs${qs ? `?${qs}` : ""}`).then((r) => arr(r.specs));
   },
 
   // ---- LLM records ----
